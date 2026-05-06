@@ -59,7 +59,7 @@ Host port matrix:
 | intake-api | `:8080` |
 | enrichment-api | `:8081` |
 | RabbitMQ AMQP | `:5672` (mgmt UI `:15672`) |
-| Postgres | `:5432` |
+| Postgres | `:6432` (container `:5432`) |
 | OTel collector OTLP/gRPC | `:4317` |
 | Tempo HTTP API | `:3200` |
 | Grafana | `:3030` |

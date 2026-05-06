@@ -5,7 +5,7 @@
 #   intake-api      :8080
 #   enrichment-api  :8081
 #   RabbitMQ AMQP   :5672    mgmt UI :15672
-#   Postgres        :5432
+#   Postgres        :6432    (container :5432 — 5432 squatted on this dev box)
 #   OTel collector  :4317    (OTLP/gRPC)
 #   Tempo HTTP API  :3200
 #   Grafana UI      :3030
@@ -28,7 +28,7 @@ services:
       POSTGRES_PASSWORD: obs
       POSTGRES_DB: obs
     ports:
-      - "5432:5432"
+      - "6432:5432"
     volumes:
       - ./migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:

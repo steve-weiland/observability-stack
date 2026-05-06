@@ -281,7 +281,7 @@ honest.)
 | Q11 | Persistence — Postgres, MySQL, SQLite? | **Postgres.** `otelsql` works with all three; Postgres has the richest semantic-conventions support and is consistent with Build 3. |
 | Q12 | Grafana datasource for Tempo — provisioning file or click-through? | **Provisioning YAML** under `grafana/provisioning/`. Click-through setup is fine for a tutorial but breaks `docker-compose up` reproducibility. |
 | Q13 | V1 Grafana dashboard JSON, or just the Tempo trace explorer? | **Trace explorer only.** Pre-built dashboards belong to V2's RED/SLO surface; the absence of dashboards reinforces F4's "unanswerable from the dashboard" point. |
-| Q14 | Grafana host port? | **`3030`.** `3000` collides with another local app on this dev box (also forced Build 4 off `3000`). Service ports lock as: `intake-api 8080`, `enrichment-api 8081`, RabbitMQ AMQP `5672` / mgmt UI `15672`, Postgres `5432`, OTel collector `4317`, Tempo `3200`. |
+| Q14 | Grafana host port? | **`3030`.** `3000` collides with another local app on this dev box (also forced Build 4 off `3000`). Service host ports: `intake-api 8080`, `enrichment-api 8081`, RabbitMQ AMQP `5672` / mgmt UI `15672`, **Postgres `6432`** (container `5432`; host `5432` squatted by another local Postgres, same as Build 3), OTel collector `4317`, Tempo `3200`. |
 | Q15 | Seed script — constant volume or Poisson burst? | **Steady stream at 1 req/s.** Matches the shape V2's RED dashboards will consume; saves rework. |
 
 ---
