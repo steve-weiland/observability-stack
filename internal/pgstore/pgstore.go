@@ -1,9 +1,14 @@
 // Package pgstore is the persister's tiny database layer.
 //
-// DELIBERATE V1 OMISSION: sql.Open("pgx", ...) — driver is NOT wrapped
-// with otelsql or otelpgx. The persister's INSERT call site has no
-// child span; whatever happens inside the driver is invisible. That's
-// §6 F3; V2's diff replaces sql.Open with otelsql.Open here.
+// V2 (PR 2): the database/sql driver is wrapped with otelsql so every
+// ExecContext/QueryContext emits a child span with db.system,
+// db.statement (parameterized), and db.operation attributes. Closes
+// §6 F3 — the persister consumer span now has a db.exec INSERT child.
+//
+// RegisterDBStatsMetrics arms async instruments on the global meter
+// provider (OBS-111). They're a no-op until PR 3 wires up the metrics
+// SDK; once it does, sql.DB.Stats() flows automatically without
+// further changes here.
 package pgstore
 
 import (
@@ -12,20 +17,31 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/XSAM/otelsql"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers "pgx" sql driver
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 
 	"github.com/steveweiland/observability-stack/internal/event"
 )
 
 // Open returns a *sql.DB connected to Postgres.
+// V2 / OBS-110: wrapped with otelsql for query-span instrumentation.
 func Open(url string) (*sql.DB, error) {
-	db, err := sql.Open("pgx", url)
+	db, err := otelsql.Open("pgx", url,
+		otelsql.WithAttributes(semconv.DBSystemPostgreSQL),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("sql open: %w", err)
 	}
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ping: %w", err)
+	}
+	if _, err := otelsql.RegisterDBStatsMetrics(db,
+		otelsql.WithAttributes(semconv.DBSystemPostgreSQL),
+	); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("register db stats metrics: %w", err)
 	}
 	return db, nil
 }
