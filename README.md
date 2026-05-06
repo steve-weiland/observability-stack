@@ -28,14 +28,23 @@ or dashboards. V2 will close all five gaps.
    service-emitted spans:    ✓             ✗ (root)    ✓             ✗ (root)    ✗
 ```
 
-- Two **HTTP** boundaries propagate context normally (intake's POST
-  span is the parent of the request handler in intake-api, and the
-  enricher's outbound HTTP call connects to enrichment-api's server
-  span).
-- Two **AMQP** boundaries do **not** propagate. The enricher and
-  persister each start a fresh root span.
+- Both **HTTP** boundaries propagate context normally (intake's POST
+  server span and the enricher's outbound HTTP call → enrichment-api's
+  server span).
+- Both **AMQP** boundaries emit producer + consumer spans, but **no
+  traceparent flows through**. Every consumer span is therefore a fresh
+  root.
 - The persister's `INSERT` is invisible — no `otelsql` wrapper around
-  the `pgx` driver.
+  the `pgx` driver, so the persister's tree is just one root consumer
+  span (F3).
+
+You should see **three orphaned trees** per logical event in Tempo:
+
+| Tree | Spans | Why orphaned |
+|---|---|---|
+| 1. intake-api | `POST /events` server → `amqp.publish raw-events` producer | Producer span has nowhere to send the trace context |
+| 2. enricher → enrichment-api | `amqp.consume raw-events` consumer → `HTTP GET enrich/...` client → enrichment-api server → `amqp.publish enriched-events` producer | Consumer span has no extracted parent (F1); HTTP propagation works inside the tree |
+| 3. persister | `amqp.consume enriched-events` consumer | No INSERT child (F3); no extracted parent (F1) |
 
 That fragmented trace tree is V1's portfolio artifact. V2's PR will
 add ~30 lines (AMQP header inject + extract on each side, plus

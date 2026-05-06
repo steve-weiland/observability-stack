@@ -2,7 +2,7 @@
 
 | Field   | Value         |
 |---------|---------------|
-| Version | 0.2 (draft)   |
+| Version | 0.3 (draft)   |
 | Author  | Steve Weiland |
 | Date    | 2026-05-05    |
 | Status  | Draft         |
@@ -84,7 +84,7 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | OBS-23 | `intake-api` **MUST** respond `202 Accepted` with `{ "eventId": "<uuid>" }`. |
 | OBS-24 | `intake-api` **MUST** expose `GET /healthz` → `200 {"status":"ok"}`. |
 | OBS-25 | `intake-api` **MUST** be wrapped in `otelhttp` middleware so every `POST /events` produces a server span exported to the collector. |
-| OBS-26 | `intake-api` **MUST NOT** inject `traceparent` onto AMQP message properties — this is the deliberate V1 bug behind §6 F1. |
+| OBS-26 | The AMQP `Publish` helper **MUST** create a producer span (`SpanKind=PRODUCER`) but **MUST NOT** inject `traceparent` onto the AMQP `Headers` map. The producer span exists locally; the context never crosses the wire. This is the publisher half of §6 F1. |
 
 ### 3.4 Event Message Format
 
@@ -103,8 +103,8 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | OBS-41 | `enricher` **MUST** call `enrichment-api` via HTTP `GET /enrich/:eventId` for each message. |
 | OBS-42 | The HTTP client **MUST** be wrapped in `otelhttp.NewTransport` so the outbound call produces a client span. |
 | OBS-43 | `enricher` **MUST** publish the enriched event to `enriched-events` with `message_id=<eventId>`. |
-| OBS-44 | `enricher` **MUST NOT** extract `traceparent` from the inbound AMQP message — V1 limitation behind §6 F1. The handler therefore starts a fresh root span, breaking the trace tree. |
-| OBS-45 | `enricher` **MUST NOT** inject `traceparent` onto the outbound AMQP message — V1 limitation, identical to OBS-26. |
+| OBS-44 | The AMQP `Consume` helper **MUST** wrap each delivery in a consumer span (`SpanKind=CONSUMER`) but **MUST NOT** extract `traceparent` from `delivery.Headers`. The span is therefore a root on every delivery — disconnected from the producer span. This is the consumer half of §6 F1. |
+| OBS-45 | The enricher's outbound `Publish` is governed by OBS-26 — same producer span, same missing inject. |
 | OBS-46 | On `enrichment-api` failure (5xx or timeout) the consumer **MUST** nack with `requeue=true` once, then on the second failure nack with `requeue=false` (message is dropped — there is no DLQ in V1; F5). |
 
 ### 3.6 Enrichment API
@@ -124,7 +124,7 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | OBS-61 | `persister` **MUST** insert the event into table `events(event_id UUID PK, source TEXT, payload JSONB, enrichment JSONB, received_at TIMESTAMPTZ, persisted_at TIMESTAMPTZ DEFAULT now())`. |
 | OBS-62 | `persister` **MUST** use `database/sql` with the `pgx` stdlib driver. |
 | OBS-63 | `persister` **MUST NOT** wrap the SQL driver with `otelsql` or any equivalent query-span instrumentation — V1 limitation behind §6 F3. |
-| OBS-64 | `persister` **MUST NOT** extract `traceparent` from inbound AMQP — same V1 limitation as OBS-44. |
+| OBS-64 | `persister`'s `Consume` is governed by OBS-44 — consumer span emitted, no `traceparent` extracted. The INSERT below has no child span (OBS-63), so the persister's tree is a single root span per delivery. |
 | OBS-65 | On insert failure the consumer **MUST** nack with `requeue=true` (idempotency on PK conflict is acceptable: a no-op). |
 
 ### 3.8 Telemetry Pipeline
@@ -251,7 +251,7 @@ scripts (V1 fails → V2 passes) is the portfolio asset.
 
 | # | Failure | How to trigger | Observable symptom in V1 | V2 fix |
 |---|---------|----------------|--------------------------|--------|
-| F1 | Trace tree fragments at queue boundary | `chaos/seed.sh` POSTs one event; open Grafana → Tempo → search by request | One trace shows only the `intake-api` server span (1 span). The enricher's HTTP-out and `enrichment-api`'s server span form a SECOND, orphaned trace. The persister produces a THIRD trace. No causal link between them. | AMQP header inject on publish + extract on consume; consumer wraps the handler in a span derived from the extracted parent context. |
+| F1 | Trace tree fragments at queue boundary | `chaos/seed.sh` POSTs one event; open Grafana → Tempo → Search | Three orphaned trees per logical event: (a) intake-api server span → producer span on `raw-events` (2 spans); (b) consumer span on `raw-events` (root) → HTTP client span → enrichment-api server span → producer span on `enriched-events` (4 spans); (c) consumer span on `enriched-events` (root, no children — F3). No causal link between the three. | One line in `Publish` (Inject traceparent into Headers) + one line in `Consume` (Extract before starting the span) and the three trees fuse into one. |
 | F2 | Latency spike is invisible | `LATENCY_MS=200` on `enrichment-api`; rerun `seed.sh`; try to find which hop got slower using only V1 telemetry | The intake span's duration looks normal; consumer logs say "processed in 213 ms" but no per-hop breakdown is visible. Engineer must add ad-hoc `printf` timing to find it. | OTel propagation + `otelsql` + Grafana service-graph view: the slow hop is visually obvious. |
 | F3 | Postgres time is invisible | Persister inserts complete; the Tempo trace (when V2 fixes F1) has no `INSERT` span | The persister span ends at "received message"; everything between consume and ack is one opaque interval. | `otelsql` (or `otelpgx`) emits one span per query; latency, statement (parameterized), and error attach automatically. |
 | F4 | "Are events being dropped?" — unanswerable | `chaos/lossy.sh` rejects every 10th message (nack `requeue=false`) | RabbitMQ mgmt UI shows publishes vs. acks but services emit no metrics. Grafana has no panel that says "drop rate." | Prometheus scrape + a `events_dropped_total` counter + a Grafana panel + an SLO that fires when drops > 0.1%. |
@@ -300,3 +300,4 @@ honest.)
 |---------|------------|---------------|-------|
 | 0.1     | 2026-05-05 | Steve Weiland | Initial V1 draft — 4-service Go pipeline (intake-api / enricher / enrichment-api / persister) on RabbitMQ + Postgres, OTel collector + Tempo + Grafana. Deliberate omissions: AMQP context propagation, `otelsql`, Prometheus, structured logs, SLO. F1–F5 failure modes documented with V2 fix mapping. Resolved Q1–Q12; Q13–Q15 open. |
 | 0.2     | 2026-05-05 | Steve Weiland | Closed Q13 (trace explorer only, no V1 dashboards), Q14 (Grafana on host port `3030`; full port matrix locked), Q15 (seed at 1 req/s steady). §8 now empty. |
+| 0.3     | 2026-05-05 | Steve Weiland | Reconciled OBS-26/44/45/64 with the implementation: producer + consumer spans **do** exist in V1 (otherwise the persister is invisible and the F1 evidence is asymmetric). The deliberate omission is purely traceparent inject/extract on AMQP. F1 row in §6 rewritten to describe the three concrete trees. |
