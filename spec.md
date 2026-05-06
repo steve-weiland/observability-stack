@@ -2,7 +2,7 @@
 
 | Field   | Value         |
 |---------|---------------|
-| Version | 0.3 (draft)   |
+| Version | 0.4 (V2 draft) |
 | Author  | Steve Weiland |
 | Date    | 2026-05-05    |
 | Status  | Draft         |
@@ -24,10 +24,25 @@ no Prometheus metrics are exposed. The result: a Grafana / Tempo trace
 view shows a one-span tree per request — every other hop is invisible.
 That is the load-bearing V1 → V2 lesson.
 
-V2 (a separate spec) adds: AMQP `traceparent` header inject/extract on
-every queue boundary, `otelsql` query spans on the persistence service,
-RED metrics + a Prometheus scrape, structured JSON logs with trace IDs,
-an SLO definition with error budget, and one runbook.
+V2 closes every V1 gap, one mechanism per F-row, plus three new
+deliverables called for by the study plan (structured-log/trace
+correlation, tail sampling, one runbook). Each fix lands as its own
+PR; the V1 chaos scripts stay in the repo as the regression suite —
+a V2 PR is "done" when its V1 symptom no longer reproduces and no
+prior V2 PR's symptom regresses.
+
+V2 PR order (one PR each):
+1. **F1** — AMQP `traceparent` inject/extract on every queue boundary.
+2. **F3** — `otelsql` query spans on the persistence service.
+3. **F4** — Prometheus pipeline + RED metrics on every service +
+   `/metrics`-side scrape config + Grafana dashboard + SLO definition +
+   multi-window multi-burn-rate alert. (F2 is fixed transitively by
+   F1 + F3 once cross-service traces exist.)
+4. **F5** — Per-source dead-letter queues + Grafana panel for DLQ depth.
+5. Structured JSON logs with `trace_id`/`span_id` injection (`log/slog`).
+6. Tail sampling in the collector — keep all errors + slow + 5% baseline.
+7. `RUNBOOK.md` — one runbook per the study plan, scoped to the
+   highest-blast-radius V2 alert (burn-rate page).
 
 ---
 
@@ -46,6 +61,17 @@ an SLO definition with error budget, and one runbook.
 | SLO / error budget | Service-level objective (e.g., 99% of `POST /events` < 500 ms over 28 days) and the budget for violation. *(V2 only.)* |
 | Event | A JSON document accepted at `POST /events` that travels through the pipeline and is ultimately persisted to Postgres. |
 | Enrichment | A second HTTP call (`enricher` → `enrichment-api`) that augments the event before persistence. Used here purely as a tracing waypoint; the enrichment payload is canned. |
+| AMQP carrier | *(V2)* A small adapter that exposes `amqp.Table` (the message-properties Headers map) as an OTel `propagation.TextMapCarrier`. Lets the standard W3C propagator inject/extract `traceparent` against AMQP messages. |
+| `otelsql` | *(V2)* `github.com/XSAM/otelsql` — wraps a `database/sql/driver.Driver` so every `ExecContext`/`QueryContext` emits a child span with `db.system`, `db.statement` (parameterized), and `db.operation` attributes. Replaces the bare `sql.Open("pgx", …)` from V1 §3.7. |
+| RED metrics | *(V2)* Rate, Errors, Duration — the three per-endpoint metrics that drive request-path SLOs. Recorded on every HTTP server handler and every AMQP consumer in V2. |
+| SLO | *(V2)* Service-level objective. V2 defines one: 99% of `POST /events` requests return 2xx in ≤500 ms over a rolling 28-day window. |
+| Error budget | *(V2)* `1 − SLO_target` of the same window. For V2's 99%/28d SLO, the budget is 1% of 28d ≈ 6h 43m of allowable failure. |
+| Burn rate | *(V2)* Multiple of the steady-state error rate that would exhaust the budget. A 1× burn rate burns the budget exactly over the window; 14.4× burns it in 2h. |
+| Multi-window multi-burn-rate alert | *(V2)* The Google SRE-workbook alerting pattern: page when the short-window burn AND a longer-window burn both exceed thresholds simultaneously, so noisy single-blip alerts are filtered and slow burns aren't missed. |
+| DLQ | *(V2)* Dead-letter queue. A second queue paired with each source queue; messages whose handler nacks with `requeue=false` are routed there instead of dropped. |
+| Tail sampling | *(V2)* Collector-side sampling that runs *after* a full trace is assembled. Lets you keep all error traces + slow traces + a small percentage of everything else, instead of head-sampling at random which loses error context. |
+| Trace-correlated log | *(V2)* A structured (JSON) log line with `trace_id` and `span_id` fields drawn from the active span context, so a Tempo trace can deep-link to its log lines and vice versa. |
+| Runbook | *(V2)* A short markdown doc per high-severity alert: what fired, what to check first, what to roll back, who to escalate to. V2 ships one (for the burn-rate page). |
 
 ---
 
@@ -147,6 +173,72 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | OBS-82 | A `Makefile` **MUST** expose targets `up`, `down`, `logs`, `seed` (POSTs N synthetic events). |
 | OBS-83 | A `chaos/` directory **MUST** contain reproducible scripts to trigger each §6 failure mode. The chaos scripts are the deliverable artifact — V2's progress is measured by re-running them. |
 
+### 3.10 V2 — AMQP context propagation (closes F1)
+
+| ID | Requirement |
+|----|-------------|
+| OBS-100 | `amqpx.Publish` **MUST** inject `traceparent` (and `tracestate`) onto `amqp.Publishing.Headers` using the global `propagation.TextMapPropagator` (`W3C TraceContext`) via an `AmqpHeaderCarrier` adapter that exposes `amqp.Table` as a `TextMapCarrier`. |
+| OBS-101 | `amqpx.Consume` **MUST** extract a `context.Context` from `delivery.Headers` using the same propagator + carrier, and use it as the parent of the consumer span. |
+| OBS-102 | The producer span **MUST** include `messaging.message.conversation_id = <eventId>` (the V2-assigned name for the eventId attribute, used to deep-link traces to DB rows in the runbook). |
+| OBS-103 | Once OBS-100 + OBS-101 land, the F1 chaos artifact **MUST** invert: a single connected trace tree per `POST /events`, rooted at `intake-api`'s server span, with descendants spanning all four services. |
+
+### 3.11 V2 — Database query spans (closes F3)
+
+| ID | Requirement |
+|----|-------------|
+| OBS-110 | `internal/pgstore.Open` **MUST** open the database via `otelsql.Open("pgx", url, otelsql.WithAttributes(semconv.DBSystemPostgreSQL))` instead of the V1 `sql.Open`. |
+| OBS-111 | `otelsql.RegisterDBStatsMetrics` **MUST** be called on the returned `*sql.DB` so connection-pool metrics flow into the V2 metrics pipeline (§3.12). |
+| OBS-112 | The persister's consumer span **MUST** therefore have a child `db.exec` span on every `INSERT`, with `db.system=postgresql`, `db.statement` (parameterized SQL), and `db.operation=INSERT`. |
+| OBS-113 | F3 chaos artifact **MUST** invert: latency between the persister consumer span and its INSERT child is visible in Tempo without external timing. |
+
+### 3.12 V2 — Metrics pipeline (closes F4)
+
+| ID | Requirement |
+|----|-------------|
+| OBS-120 | Each service **MUST** initialise the OTel Metrics SDK with an OTLP/gRPC exporter pointed at `otel-collector:4317`. (The same collector endpoint as traces, but a different signal type.) |
+| OBS-121 | Each HTTP service **MUST** record three RED metrics via `otelhttp` middleware's built-in instruments: `http.server.request.duration` (histogram), and the rate/error counts derivable from it. |
+| OBS-122 | Each AMQP consumer **MUST** record `messaging.consume.duration` (histogram with `messaging.destination.name` + `outcome` ∈ `{ack,nack-requeue,nack-drop}` attributes) and `messaging.consume.dropped` (counter incremented on nack-drop or DLQ route). |
+| OBS-123 | The collector **MUST** be reconfigured with a metrics pipeline: `otlp` receiver → `batch` processor → `prometheus` exporter listening on `:8889` for Prometheus scrape. |
+| OBS-124 | A **Prometheus** service **MUST** be added to compose, scraping `otel-collector:8889` every 15s with a 30-day local retention. |
+| OBS-125 | Grafana **MUST** be reprovisioned with a Prometheus datasource (UID `prometheus`), and a single dashboard JSON (`deploy/grafana/provisioning/dashboards/red.json`) showing rate / error% / p95 latency per service, plus a panel for `messaging.consume.dropped` by queue. |
+| OBS-126 | F4 chaos artifact **MUST** invert: `chaos/lossy.sh` produces a visible spike on the "messaging consume drops" panel within one scrape interval. |
+
+### 3.13 V2 — Dead-letter queues (closes F5)
+
+| ID | Requirement |
+|----|-------------|
+| OBS-130 | The broker **MUST** declare `raw-events.dlq` and `enriched-events.dlq` (durable, no consumer in V2). |
+| OBS-131 | Each consumer queue **MUST** be declared with `x-dead-letter-exchange=""` and `x-dead-letter-routing-key=<queue>.dlq` so RabbitMQ routes nack-with-`requeue=false` deliveries to the corresponding DLQ. |
+| OBS-132 | Consumer error policy: on terminal failure (parse error, repeated handler error past the redelivery budget) the consumer **MUST** nack with `requeue=false`. RabbitMQ then routes to the DLQ. The handler **MUST NOT** drop the message via any other path. |
+| OBS-133 | The Grafana dashboard from OBS-125 **MUST** include a "DLQ depth" panel reading `rabbitmq_queue_messages{queue=~".*\\.dlq"}` (via the rabbitmq_exporter container in §3.12). |
+| OBS-134 | F5 chaos artifact **MUST** invert: `chaos/poison.sh` results in exactly one message on `raw-events.dlq`, the dashboard panel reflects it, and no message is silently dropped. |
+
+### 3.14 V2 — Structured logging with trace correlation
+
+| ID | Requirement |
+|----|-------------|
+| OBS-140 | Each service **MUST** use `log/slog` with a JSON handler writing to stdout. |
+| OBS-141 | Each log record **MUST** include `trace_id` and `span_id` fields drawn from the currently-active span context (via a small `slog.Handler` wrapper that reads `trace.SpanContextFromContext`). |
+| OBS-142 | Records emitted outside any span context **MUST** omit those fields rather than write empty strings. |
+| OBS-143 | Per-event log lines **MUST** include `event_id` as a top-level field for grep correlation across all four services. |
+
+### 3.15 V2 — Tail sampling
+
+| ID | Requirement |
+|----|-------------|
+| OBS-150 | The collector pipeline **MUST** include a `tail_sampling` processor between `batch` and the trace exporter. |
+| OBS-151 | The tail-sampling policy **MUST** be: keep all traces with any error span; keep all traces longer than 500 ms; keep 5% of everything else. |
+| OBS-152 | Service SDKs **MAY** continue head-sampling at `AlwaysOn` (V1 OBS-72) — tail sampling at the collector dominates. |
+
+### 3.16 V2 — SLO + error budget + burn-rate alert
+
+| ID | Requirement |
+|----|-------------|
+| OBS-160 | The system **MUST** define one SLO: 99% of `POST /events` requests return 2xx in ≤500 ms, measured over a rolling 28-day window. |
+| OBS-161 | The Grafana dashboard **MUST** include a stat panel showing remaining error-budget %, computed via PromQL against the http server-duration histogram. |
+| OBS-162 | An alerting rule **MUST** fire on multi-window multi-burn-rate per the SRE workbook: page on (`burn_rate_1h > 14.4` AND `burn_rate_5m > 14.4`); ticket on (`burn_rate_6h > 6` AND `burn_rate_30m > 6`). |
+| OBS-163 | `RUNBOOK.md` **MUST** exist at the repo root and **MUST** cover the burn-rate page: what fired, what to check first (Grafana dashboard panels, in order), the 90%-of-cases root cause for V2 (a poison-message storm not yet routed to DLQ), and rollback steps. |
+
 ---
 
 ## 4. Inputs / Outputs
@@ -219,48 +311,61 @@ LATENCY_MS                        (enrichment-api only; default 0)
 PORT                              (per HTTP service; intake=8080, enrichment=8081)
 ```
 
+### V2 — additional surface
+
+```
+GET  /metrics                                            — none in V1; V2 still has none on services (metrics ship via OTLP)
+otel-collector :8889                                      — V2 prometheus exporter scrape target
+prometheus     :9090                                      — V2 added; Grafana datasource
+GET  rabbitmq_exporter:9419/metrics                       — V2 added; broker-side metrics for DLQ depth panel
+```
+
+```sql
+-- V2 query patterns added by otelsql instrumentation; no schema change.
+-- Each INSERT recorded as a span: db.system=postgresql, db.operation=INSERT,
+-- db.statement="INSERT INTO events (...) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (event_id) DO NOTHING".
+```
+
 ---
 
 ## 5. Out of Scope
 
-V1 explicitly **does not** include any of the following. Each line names
-the V2 (or later) feature that closes the gap:
+Items that V1 deferred and V2 closes are listed in §3.10–3.16. Items
+still out of scope after V2:
 
-- **Context propagation across AMQP** — V2 (the load-bearing lesson).
-- **`otelsql` / `otelpgx` query spans** — V2.
-- **Prometheus scrape, RED metrics, USE metrics** — V2.
-- **Structured JSON logs with `trace_id`/`span_id` injection** — V2.
-- **SLO + error-budget definition; alerting on burn rate** — V2.
-- **Runbook** — V2 (one runbook per study-plan §Build 5).
-- **Tail sampling, head-rate sampling, span filtering** — V2.
-- **Exemplars (metric → trace links)** — V2 stretch.
-- **Loki / log aggregation** — deferred indefinitely; stdout is sufficient until a real log volume problem appears.
-- **Dead-letter queue** — V2.
-- **Idempotent/transactional publish (RabbitMQ confirms)** — V2 if duplicate-publish under crash becomes a documented failure; otherwise out of scope here (the duplication question was Build 3's domain).
-- **TypeScript service or frontend** — V2 stretch (port one Go service to TS to demonstrate cross-stack trace continuity).
-- **Authentication, multi-tenancy** — out of portfolio scope.
-- **Horizontal scaling** — single replica per service; V2 may run two `enricher` instances to demonstrate concurrent consumer behavior on the dashboard.
+- **Exemplars (metric → trace deep links)** — V2 stretch goal, may slip to V3.
+- **USE metrics** (Utilization / Saturation / Errors on resources) — V2 dashboards focus on RED for request paths; USE on the broker + DB belongs to V3.
+- **Loki / log aggregation** — V2 ships structured logs to stdout with trace correlation; pulling them into Loki is V3 if log volume warrants.
+- **Idempotent / transactional publish (RabbitMQ publisher confirms)** — V2 doesn't ship publisher confirms; if duplicate-publish-under-crash becomes a documented chaos artifact post-V2, it becomes a follow-up PR. The duplication question was Build 3's domain.
+- **TypeScript service or frontend** — V2 stretch (port one Go service to TS to demonstrate cross-stack trace continuity); will land if the V2 PRs above complete with time to spare.
+- **Authentication, multi-tenancy** — out of portfolio scope for this build.
+- **Horizontal scaling** — single replica per service. The §3.12 metrics surface would already support multiple consumer instances; running two `enricher`s for the demo is a stretch dashboard exercise but not required.
+- **Multi-cluster / multi-collector / hot-reload of collector config** — single collector instance, restart on config change.
 
 ---
 
-## 6. Deliberate V1 Failure Modes
+## 6. V1 → V2 Chaos Table
 
-These are the chaos artifacts. Each is reproducible from a script under
-`chaos/` and each maps to exactly one V2 fix. The diff on the chaos
-scripts (V1 fails → V2 passes) is the portfolio asset.
+V1 failures and V2 fixes side by side. The chaos scripts under `chaos/`
+are the regression suite — a V2 PR is "done" when its row's V2 outcome
+holds AND no prior PR's row regresses.
 
-| # | Failure | How to trigger | Observable symptom in V1 | V2 fix |
-|---|---------|----------------|--------------------------|--------|
-| F1 | Trace tree fragments at queue boundary | `chaos/seed.sh` POSTs one event; open Grafana → Tempo → Search | Three orphaned trees per logical event: (a) intake-api server span → producer span on `raw-events` (2 spans); (b) consumer span on `raw-events` (root) → HTTP client span → enrichment-api server span → producer span on `enriched-events` (4 spans); (c) consumer span on `enriched-events` (root, no children — F3). No causal link between the three. | One line in `Publish` (Inject traceparent into Headers) + one line in `Consume` (Extract before starting the span) and the three trees fuse into one. |
-| F2 | Latency spike is invisible | `LATENCY_MS=200` on `enrichment-api`; rerun `seed.sh`; try to find which hop got slower using only V1 telemetry | The intake span's duration looks normal; consumer logs say "processed in 213 ms" but no per-hop breakdown is visible. Engineer must add ad-hoc `printf` timing to find it. | OTel propagation + `otelsql` + Grafana service-graph view: the slow hop is visually obvious. |
-| F3 | Postgres time is invisible | Persister inserts complete; the Tempo trace (when V2 fixes F1) has no `INSERT` span | The persister span ends at "received message"; everything between consume and ack is one opaque interval. | `otelsql` (or `otelpgx`) emits one span per query; latency, statement (parameterized), and error attach automatically. |
-| F4 | "Are events being dropped?" — unanswerable | `chaos/lossy.sh` rejects every 10th message (nack `requeue=false`) | RabbitMQ mgmt UI shows publishes vs. acks but services emit no metrics. Grafana has no panel that says "drop rate." | Prometheus scrape + a `events_dropped_total` counter + a Grafana panel + an SLO that fires when drops > 0.1%. |
-| F5 | One poison message stalls a queue | `chaos/poison.sh` publishes a malformed body; enricher fails to parse, requeue=true once, requeue=false on retry, message is dropped silently | No DLQ — the bad message vanishes; if requeue is left `true` the consumer loops forever processing it. | DLQ on both queues + a `dead-letter-queue` panel; OBS-46/65 redirect to DLQ rather than drop. |
+| # | V1 outcome | V2 fix mechanism | V2 outcome (assertion to invert) | V2 PR |
+|---|-----------|------------------|----------------------------------|-------|
+| F1 | `make seed` produces three orphaned trees per `POST /events`: (a) intake-api server + amqp.publish; (b) raw-events consumer rooted, with HTTP client → enrichment-api server → enriched-events publisher; (c) enriched-events consumer rooted with no children. | W3C `traceparent` injected into `amqp.Publishing.Headers` on every Publish; extracted from `delivery.Headers` and used as the consumer-span parent on every Consume. (§3.10) | One single connected trace per request, rooted at intake-api's POST server span; persister consumer span is a leaf in that same tree (until F3 lands, then it has its own INSERT child). | **PR 1** |
+| F2 | `LATENCY_MS=200` on enrichment-api; the slow hop is unfindable from V1 telemetry without grepping logs. | Transitively fixed by F1 + F3 — once cross-service traces exist with per-span durations, the slow hop is a 200ms span in Tempo. (No standalone code.) | Trace view shows `LATENCY_MS=200` as the duration of the enrichment-api server span; service-graph view in Grafana flags it. | (folded into PR 1 + PR 2) |
+| F3 | Persister consumer span has no children; `INSERT` time is invisible. | `otelsql.Open("pgx", url)` instead of `sql.Open`. (§3.11) | Persister consumer span has a child `db.exec` span with `db.system=postgresql`, parameterised `db.statement`, and the actual INSERT duration. | **PR 2** |
+| F4 | `chaos/lossy.sh` drops messages; no metric or panel reports the drop. | OTel metrics SDK on every service → OTLP/gRPC → collector `prometheus` exporter → Prometheus scrape → Grafana RED dashboard + drops panel. (§3.12) | `chaos/lossy.sh` causes a visible spike on the "messaging consume drops" panel within one scrape interval; SLO error-budget panel updates within the same window. | **PR 3** |
+| F5 | `chaos/poison.sh` causes the bad message to vanish silently; no DLQ. | Per-source DLQ via `x-dead-letter-exchange`/`x-dead-letter-routing-key` queue args; consumers nack `requeue=false` for terminal failures. Grafana DLQ-depth panel reads from `rabbitmq_exporter`. (§3.13) | Exactly one message lands on `raw-events.dlq`; "DLQ depth" panel on the dashboard shows the increment. | **PR 4** |
 
-(F1 is the load-bearing failure for the Build 5 portfolio narrative; F2
-and F3 are the satisfying corollaries; F4 introduces metrics; F5 is
-queue-correctness rather than observability and is included to keep V2
-honest.)
+V2 also adds three deliverables that aren't V1 inversions but the
+study plan calls for:
+
+| New deliverable | What it adds | V2 PR |
+|---|---|-----|
+| Structured JSON logs with `trace_id`/`span_id` | `log/slog` JSON handler wrapping span context; `event_id` always top-level for grep correlation. (§3.14) | **PR 5** |
+| Tail sampling | Collector-side: keep all errors + slow + 5% baseline. (§3.15) | **PR 6** |
+| Runbook | `RUNBOOK.md` for the burn-rate page. (§3.16) | **PR 7** |
 
 ---
 
@@ -283,6 +388,15 @@ honest.)
 | Q13 | V1 Grafana dashboard JSON, or just the Tempo trace explorer? | **Trace explorer only.** Pre-built dashboards belong to V2's RED/SLO surface; the absence of dashboards reinforces F4's "unanswerable from the dashboard" point. |
 | Q14 | Grafana host port? | **`3030`.** `3000` collides with another local app on this dev box (also forced Build 4 off `3000`). Service host ports: **`intake-api 8090`** (container `8080`; host `8080` squatted by another local backend), `enrichment-api 8081`, RabbitMQ AMQP `5672` / mgmt UI `15672`, **Postgres `6432`** (container `5432`; host `5432` squatted by another local Postgres, same as Build 3), OTel collector `4317`, Tempo `3200`. |
 | Q15 | Seed script — constant volume or Poisson burst? | **Steady stream at 1 req/s.** Matches the shape V2's RED dashboards will consume; saves rework. |
+| Q16 | AMQP propagator carrier — implement a small `AmqpHeaderCarrier` ourselves, or pull `otelamqp` (`github.com/Azure/azqueue`-style libs)? | **Implement ourselves**, ~25 lines in `internal/amqpx/propagation.go`. The propagator API (`TextMapCarrier`) is tiny; an external dep buys nothing and obscures the V1→V2 diff. The carrier reads/writes `amqp.Table` (`map[string]any`) — values are `string` per W3C; we coerce on Get. |
+| Q17 | Pure `pgx` instrumentation (`otelpgx`) vs. `database/sql` + `otelsql`? | **`otelsql`.** Locked in V1 Q6 — `database/sql` + `pgx/stdlib` is the V1 driver; V2's diff is the wrapper, not a driver swap. |
+| Q18 | Metrics SDK choice — OTel metrics SDK vs. `prometheus/client_golang` directly? | **OTel metrics SDK** with OTLP/gRPC exporter to the collector; collector exposes Prometheus on `:8889`. Single SDK story across traces+metrics; the collector's `prometheus` exporter does the format conversion. The trade-off: one extra hop and a separate scrape config. Direct `client_golang` would skip the hop but split the SDK story. |
+| Q19 | Prometheus deployment — full Prom server in compose, or just expose scrape endpoint and let user attach external? | **Full Prom server in compose** (`prom/prometheus:v3.7.x`), 30-day retention, Grafana datasource pointed at it. `docker compose up` must produce a working dashboard end-to-end without external dependencies. |
+| Q20 | SLO target? | **99% of `POST /events` return 2xx in ≤500 ms over a rolling 28-day window.** Picked because (a) a single-objective SLO is enough portfolio surface; (b) 99%/28d is the canonical SRE-workbook example, so the burn-rate math is easy to validate against a known reference; (c) ≤500ms is comfortably above the V1 happy-path budget (~50ms) so the alert isn't dominated by noise. |
+| Q21 | DLQ shape — per-source queues or a single shared DLQ? | **Per-source.** `raw-events.dlq` and `enriched-events.dlq`. Standard pattern; lets the dashboard show drop rate per producer queue. |
+| Q22 | Tail-sampling policy? | **Three-policy stack: keep all errors; keep all traces > 500 ms; keep 5% of everything else.** Matches the SLO target so any SLO-violating request is preserved by definition. |
+| Q23 | Structured logging library? | **`log/slog` (stdlib).** Go 1.21+. JSON handler. Single small wrapper to inject `trace_id`/`span_id` from span context. No external dep. |
+| Q24 | Burn-rate alert shape? | **Multi-window multi-burn-rate** per the SRE workbook §5: page on (1h × 14.4 AND 5m × 14.4); ticket on (6h × 6 AND 30m × 6). Two-window AND filters single-blip noise without hiding sustained slow burns. |
 
 ---
 
@@ -301,3 +415,4 @@ honest.)
 | 0.1     | 2026-05-05 | Steve Weiland | Initial V1 draft — 4-service Go pipeline (intake-api / enricher / enrichment-api / persister) on RabbitMQ + Postgres, OTel collector + Tempo + Grafana. Deliberate omissions: AMQP context propagation, `otelsql`, Prometheus, structured logs, SLO. F1–F5 failure modes documented with V2 fix mapping. Resolved Q1–Q12; Q13–Q15 open. |
 | 0.2     | 2026-05-05 | Steve Weiland | Closed Q13 (trace explorer only, no V1 dashboards), Q14 (Grafana on host port `3030`; full port matrix locked), Q15 (seed at 1 req/s steady). §8 now empty. |
 | 0.3     | 2026-05-05 | Steve Weiland | Reconciled OBS-26/44/45/64 with the implementation: producer + consumer spans **do** exist in V1 (otherwise the persister is invisible and the F1 evidence is asymmetric). The deliberate omission is purely traceparent inject/extract on AMQP. F1 row in §6 rewritten to describe the three concrete trees. |
+| 0.4     | 2026-05-05 | Steve Weiland | V2 draft. Added §3.10–3.16 (AMQP propagation, otelsql, metrics pipeline, DLQ, structured logs with trace correlation, tail sampling, SLO + burn-rate alert). Inverted §6 chaos table to V1→V2 form with PR mapping. §5 rewritten — V2 closes most V1 deferrals, only exemplars/USE/Loki/TS/scaling/auth remain out of scope. Resolved Q16–Q24. |
