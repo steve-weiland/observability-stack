@@ -10,7 +10,7 @@ or dashboards. V2 will close all five gaps.
 |--|--|
 | **Spec** | [`spec.md`](./spec.md) — RFC-2119 V1 requirements; `MUST NOT` clauses pin the deliberate gaps |
 | **Status** | `v1.0.0` (in development). V1 = pipeline runs end-to-end, F1–F5 chaos artifacts reproducible. |
-| **Stack** | Go 1.24 · RabbitMQ 3.13 · Postgres 16 · OpenTelemetry SDK + Collector 0.115 · Tempo 2.6 · Grafana 11.3 · `docker compose` |
+| **Stack** | Go 1.24 · RabbitMQ 3.13 · Postgres 16 · OpenTelemetry SDK + Collector 0.151 · Tempo 2.10 · Grafana 13.0 · `docker compose` |
 
 ---
 
