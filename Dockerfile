@@ -1,6 +1,6 @@
 # Multi-stage build that produces one binary per cmd/ subdirectory.
 # Selected at build time via the SERVICE arg (compose passes it).
-FROM golang:1.24-alpine AS build
+FROM golang:1.25-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
