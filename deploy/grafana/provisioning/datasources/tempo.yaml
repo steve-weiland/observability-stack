@@ -1,0 +1,14 @@
+# Grafana datasource provisioning — Tempo as the V1 trace store.
+# No Prometheus / Loki here in V1 (Q12 / V2 work).
+apiVersion: 1
+
+datasources:
+  - name: Tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    uid: tempo
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: GET

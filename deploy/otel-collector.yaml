@@ -1,0 +1,32 @@
+# V1 OpenTelemetry Collector config.
+#
+# Pipeline shape: OTLP/gRPC in → batch → OTLP out to Tempo.
+# No metrics or logs pipelines (V2). No tail sampling (V2).
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  batch:
+    send_batch_size: 256
+    timeout: 1s
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp/tempo, debug]
+  telemetry:
+    logs:
+      level: info
