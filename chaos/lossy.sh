@@ -1,35 +1,34 @@
 #!/usr/bin/env bash
-# lossy.sh — F4: simulate "events being dropped silently."
+# lossy.sh — F4 chaos.
 #
-# Publishes 50 events at intake-api, then drops every 10th message off
-# `enriched-events` by purging it after a short delay. The persister
-# never sees those messages → the `events` table count is short → no
-# metric exists in V1 to alert on it. That's the F4 chaos artifact.
+# Publishes 10 malformed bodies directly to enriched-events. The persister
+# fails to JSON-decode each one and returns OutcomeNackDrop. amqpx then:
+#   - nacks with requeue=false (the broker will route to DLQ once §3.13 lands)
+#   - increments messaging_consume_dropped_total{messaging_destination_name="enriched-events"}
 #
-# In V2 a `events_dropped_total` Prometheus counter exposes the loss.
+# The dashboard's "Messaging consume drops/sec" panel reflects the spike
+# within one scrape interval. That's the F4 inversion of V1's
+# "drops are unanswerable from the dashboard."
 set -euo pipefail
 
-HOST="${1:-http://localhost:8090}"
 COMPOSE="${COMPOSE:-docker compose}"
+N="${N:-10}"
 
-echo "F4: posting 50 events to $HOST/events"
-for i in $(seq 1 50); do
-    payload=$(printf '{"source":"chaos-f4","payload":{"i":%d}}' "$i")
-    curl -fsS -X POST -H 'Content-Type: application/json' -d "$payload" "$HOST/events" > /dev/null
+echo "F4: publishing $N malformed bodies to enriched-events"
+for i in $(seq 1 "$N"); do
+    $COMPOSE exec -T rabbitmq rabbitmqadmin \
+        -u guest -p guest publish \
+        exchange=amq.default \
+        routing_key=enriched-events \
+        payload="not-json #$i" \
+        properties='{"content_type":"application/json","delivery_mode":2}' \
+        > /dev/null
 done
 
-echo "F4: sleeping 3s then purging every 10th message off enriched-events"
-sleep 3
-$COMPOSE exec rabbitmq sh -c '
-    for i in 1 2 3 4 5; do
-        rabbitmqctl purge_queue enriched-events >/dev/null
-        sleep 1
-    done
-'
-
 echo
-echo "F4: now compare:"
-echo "  POSTed:     50"
-echo "  Persisted:  $($COMPOSE exec -T postgres psql -U obs -d obs -tAc 'SELECT count(*) FROM events;')"
+echo "Watch the dashboard panel:"
+echo "  http://localhost:3030 → Observability Stack — RED + Drops"
+echo "  → 'Messaging consume drops/sec by queue' should spike on enriched-events"
 echo
-echo "(In V1 there is no panel that reports the loss. That's the bug.)"
+echo "Or query Prometheus directly:"
+echo "  curl 'http://localhost:9090/api/v1/query?query=messaging_consume_dropped_total'"

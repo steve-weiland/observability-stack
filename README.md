@@ -78,7 +78,9 @@ Host port matrix:
 | RabbitMQ AMQP | `:5672` (mgmt UI `:15672`) |
 | Postgres | `:6432` (container `:5432`) |
 | OTel collector OTLP/gRPC | `:4317` |
+| OTel collector Prometheus exporter | `:8889` *(V2 PR 3)* |
 | Tempo HTTP API | `:3200` |
+| Prometheus | `:9090` *(V2 PR 3)* |
 | Grafana | `:3030` |
 
 ## V1 chaos scripts

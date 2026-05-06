@@ -6,8 +6,9 @@
 #   enrichment-api  :8081
 #   RabbitMQ AMQP   :5672    mgmt UI :15672
 #   Postgres        :6432    (container :5432 — 5432 squatted on this dev box)
-#   OTel collector  :4317    (OTLP/gRPC)
+#   OTel collector  :4317    (OTLP/gRPC), :8889 (Prom scrape — V2 PR 3)
 #   Tempo HTTP API  :3200
+#   Prometheus      :9090    (V2 PR 3)
 #   Grafana UI      :3030
 services:
   rabbitmq:
@@ -52,8 +53,22 @@ services:
       - ./deploy/otel-collector.yaml:/etc/otel-collector.yaml:ro
     ports:
       - "4317:4317"
+      - "8889:8889"   # V2 PR 3: Prometheus scrape target
     depends_on:
       - tempo
+
+  prometheus:
+    image: prom/prometheus:v3.11.3
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - otel-collector
 
   grafana:
     image: grafana/grafana:13.0.1
@@ -68,6 +83,7 @@ services:
       - "3030:3000"
     depends_on:
       - tempo
+      - prometheus
 
   intake-api:
     build:

@@ -64,44 +64,42 @@ func main() {
 
 	var wg sync.WaitGroup
 
-	handler := func(parent context.Context, d amqp.Delivery) {
+	// transientOrTerminal: requeue once, drop on second failure.
+	transientOrTerminal := func(d amqp.Delivery) amqpx.Outcome {
+		if d.Redelivered {
+			return amqpx.OutcomeNackDrop
+		}
+		return amqpx.OutcomeNackRequeue
+	}
+
+	handler := func(parent context.Context, d amqp.Delivery) amqpx.Outcome {
 		wg.Add(1)
 		defer wg.Done()
-		// `parent` already carries the extracted trace context from
-		// d.Headers — amqpx.Consume did the Extract before invoking us
-		// (V2 / OBS-101). The HTTP client and outbound Publish below
-		// inherit it transparently.
 		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 		defer cancel()
 
 		var ev event.Event
 		if err := json.Unmarshal(d.Body, &ev); err != nil {
-			log.Printf("parse error messageId=%s err=%v — dropping", d.MessageId, err)
-			// Bad JSON: requeue=true on first try, requeue=false on second (OBS-46).
-			// Without redelivered tracking we just drop on first bad parse — the V1
-			// poison-message bug shows up as "message vanishes silently" (§6 F5).
-			_ = d.Nack(false, !d.Redelivered)
-			return
+			log.Printf("parse error messageId=%s err=%v", d.MessageId, err)
+			// Bad JSON is terminal — straight to drop (V2 PR 4 routes to DLQ).
+			return amqpx.OutcomeNackDrop
 		}
 		enr, err := callEnrichmentAPI(ctx, httpClient, enrichURL, ev.EventID)
 		if err != nil {
-			log.Printf("enrich call failed eventId=%s err=%v requeue=%v", ev.EventID, err, !d.Redelivered)
-			_ = d.Nack(false, !d.Redelivered)
-			return
+			log.Printf("enrich call failed eventId=%s err=%v", ev.EventID, err)
+			return transientOrTerminal(d)
 		}
 		ev.Enrichment = enr
 		body, err := json.Marshal(ev)
 		if err != nil {
 			log.Printf("marshal enriched failed eventId=%s err=%v", ev.EventID, err)
-			_ = d.Nack(false, false)
-			return
+			return amqpx.OutcomeNackDrop
 		}
 		if err := amqpx.Publish(ctx, ch, amqpx.QueueEnrichedEvents, ev.EventID, body); err != nil {
 			log.Printf("publish enriched failed eventId=%s err=%v", ev.EventID, err)
-			_ = d.Nack(false, !d.Redelivered)
-			return
+			return transientOrTerminal(d)
 		}
-		_ = d.Ack(false)
+		return amqpx.OutcomeAck
 	}
 
 	if err := amqpx.Consume(rootCtx, ch, amqpx.QueueRawEvents, 10, "enricher", handler); err != nil {
