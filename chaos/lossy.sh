@@ -9,7 +9,7 @@
 # In V2 a `events_dropped_total` Prometheus counter exposes the loss.
 set -euo pipefail
 
-HOST="${1:-http://localhost:8080}"
+HOST="${1:-http://localhost:8090}"
 COMPOSE="${COMPOSE:-docker compose}"
 
 echo "F4: posting 50 events to $HOST/events"

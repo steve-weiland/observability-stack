@@ -56,7 +56,7 @@ Host port matrix:
 
 | Service | Port |
 |---|---|
-| intake-api | `:8080` |
+| intake-api | `:8090` (container `:8080`) |
 | enrichment-api | `:8081` |
 | RabbitMQ AMQP | `:5672` (mgmt UI `:15672`) |
 | Postgres | `:6432` (container `:5432`) |

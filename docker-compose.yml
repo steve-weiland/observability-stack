@@ -2,7 +2,7 @@
 # 4 Go services + RabbitMQ + Postgres + OTel collector + Tempo + Grafana.
 #
 # Host port matrix (Q14):
-#   intake-api      :8080
+#   intake-api      :8090    (container :8080 — 8080 squatted on this dev box)
 #   enrichment-api  :8081
 #   RabbitMQ AMQP   :5672    mgmt UI :15672
 #   Postgres        :6432    (container :5432 — 5432 squatted on this dev box)
@@ -80,7 +80,7 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
       PORT: "8080"
     ports:
-      - "8080:8080"
+      - "8090:8080"
     depends_on:
       rabbitmq:
         condition: service_healthy

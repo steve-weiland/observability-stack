@@ -4,7 +4,7 @@
 set -euo pipefail
 
 COUNT="${1:-30}"
-HOST="${2:-http://localhost:8080}"
+HOST="${2:-http://localhost:8090}"
 
 echo "seeding $COUNT events to $HOST/events at 1 req/s"
 for i in $(seq 1 "$COUNT"); do
