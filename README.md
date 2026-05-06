@@ -47,10 +47,18 @@ connected tree.
 ```bash
 make up          # docker compose up -d --build (9 services)
 make seed        # POST 30 events at 1 req/s (Q15)
-open http://localhost:3030/explore   # Grafana → Tempo → search
+open http://localhost:3030/explore   # Grafana → Explore → Tempo → Search (or TraceQL)
 make psql-count  # SELECT count(*) FROM events
 make down        # tear it all down
 ```
+
+> **In Grafana use Explore → Tempo → Search (or TraceQL), NOT Drilldown.**
+> Drilldown queries Tempo's metrics-generator (`rate() by(...)`) which
+> needs a Prometheus remote-write target — out of scope in V1, that's
+> the F4 bug. To filter by service in TraceQL:
+> `{ resource.service.name = "intake-api" }`. The Service-Name dropdown
+> in Search may stay empty for the first ~minute until Tempo's
+> tag-discovery catches up — skip the filter, all traces show anyway.
 
 Host port matrix:
 
