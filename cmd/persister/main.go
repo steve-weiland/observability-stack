@@ -3,9 +3,9 @@
 // Instrumentation:
 //   - amqpx.Consume emits a consumer span parented on the upstream
 //     publisher's context via traceparent extraction (V2 / PR 1 / OBS-101).
-//   - The DB driver is still a plain sql.Open("pgx", ...) — no otelsql
-//     wrapper (OBS-63), so the INSERT below is invisible inside the
-//     consumer span (§6 F3). PR 2 closes that gap.
+//   - pgstore.Open wraps the pgx driver with otelsql, so each INSERT
+//     emits a db.exec child span under this consumer span
+//     (V2 / PR 2 / OBS-110).
 package main
 
 import (
@@ -64,8 +64,8 @@ func main() {
 		wg.Add(1)
 		defer wg.Done()
 		// `parent` carries the extracted trace context from d.Headers
-		// (V2 / OBS-101). The INSERT inside pgstore.InsertEvent is still
-		// uninstrumented (F3), so the consumer span has no children yet.
+		// (V2 / OBS-101). pgstore.InsertEvent emits a db.exec child span
+		// via otelsql (V2 / OBS-110/112).
 		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 		defer cancel()
 
