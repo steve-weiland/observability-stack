@@ -84,160 +84,160 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-01` | The system **MUST** consist of four Go services: `intake-api`, `enricher`, `enrichment-api`, `persister`. |
-| `OBS-02` | The system **MUST** run a single-node RabbitMQ broker. |
-| `OBS-03` | The system **MUST** run a single-node Postgres. |
-| `OBS-04` | The system **MUST** run an OpenTelemetry collector with an OTLP/gRPC receiver and a Tempo exporter. |
-| `OBS-05` | The system **MUST** run Grafana with Tempo wired as a datasource for the trace explorer. |
-| `OBS-06` | All eight processes (4 services + RabbitMQ + Postgres + collector + Tempo + Grafana) **MUST** be brought up by `docker-compose up`. (Grafana counts as one process; Tempo as a separate one.) |
+| `OBS‑01` | The system **MUST** consist of four Go services: `intake-api`, `enricher`, `enrichment-api`, `persister`. |
+| `OBS‑02` | The system **MUST** run a single-node RabbitMQ broker. |
+| `OBS‑03` | The system **MUST** run a single-node Postgres. |
+| `OBS‑04` | The system **MUST** run an OpenTelemetry collector with an OTLP/gRPC receiver and a Tempo exporter. |
+| `OBS‑05` | The system **MUST** run Grafana with Tempo wired as a datasource for the trace explorer. |
+| `OBS‑06` | All eight processes (4 services + RabbitMQ + Postgres + collector + Tempo + Grafana) **MUST** be brought up by `docker-compose up`. (Grafana counts as one process; Tempo as a separate one.) |
 
 ### 3.2 Topics / Queues
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-10` | The broker **MUST** declare two queues: `raw-events` and `enriched-events`. |
-| `OBS-11` | Both queues **MUST** be durable; messages **MUST** be published with `delivery_mode=2` (persistent). |
-| `OBS-12` | Consumers **MUST** use manual acknowledgement (`auto_ack=false`) and ack only after successful processing. *(Standard correctness, not the V1 lesson.)* |
-| `OBS-13` | The broker **MUST NOT** declare a dead-letter queue. Poison messages stalling a queue are a documented V1 failure (§6 F5) and a V2 fix. |
+| `OBS‑10` | The broker **MUST** declare two queues: `raw-events` and `enriched-events`. |
+| `OBS‑11` | Both queues **MUST** be durable; messages **MUST** be published with `delivery_mode=2` (persistent). |
+| `OBS‑12` | Consumers **MUST** use manual acknowledgement (`auto_ack=false`) and ack only after successful processing. *(Standard correctness, not the V1 lesson.)* |
+| `OBS‑13` | The broker **MUST NOT** declare a dead-letter queue. Poison messages stalling a queue are a documented V1 failure (§6 F5) and a V2 fix. |
 
 ### 3.3 Intake API
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-20` | `intake-api` **MUST** expose `POST /events` accepting JSON. |
-| `OBS-21` | `intake-api` **MUST** generate a UUIDv4 `eventId` server-side. |
-| `OBS-22` | `intake-api` **MUST** publish one AMQP message to `raw-events` with `routing_key=raw-events`, `content_type=application/json`, `message_id=<eventId>`, body = `Event` JSON. |
-| `OBS-23` | `intake-api` **MUST** respond `202 Accepted` with `{ "eventId": "<uuid>" }`. |
-| `OBS-24` | `intake-api` **MUST** expose `GET /healthz` → `200 {"status":"ok"}`. |
-| `OBS-25` | `intake-api` **MUST** be wrapped in `otelhttp` middleware so every `POST /events` produces a server span exported to the collector. |
-| `OBS-26` | The AMQP `Publish` helper **MUST** create a producer span (`SpanKind=PRODUCER`) but **MUST NOT** inject `traceparent` onto the AMQP `Headers` map. The producer span exists locally; the context never crosses the wire. This is the publisher half of §6 F1. |
+| `OBS‑20` | `intake-api` **MUST** expose `POST /events` accepting JSON. |
+| `OBS‑21` | `intake-api` **MUST** generate a UUIDv4 `eventId` server-side. |
+| `OBS‑22` | `intake-api` **MUST** publish one AMQP message to `raw-events` with `routing_key=raw-events`, `content_type=application/json`, `message_id=<eventId>`, body = `Event` JSON. |
+| `OBS‑23` | `intake-api` **MUST** respond `202 Accepted` with `{ "eventId": "<uuid>" }`. |
+| `OBS‑24` | `intake-api` **MUST** expose `GET /healthz` → `200 {"status":"ok"}`. |
+| `OBS‑25` | `intake-api` **MUST** be wrapped in `otelhttp` middleware so every `POST /events` produces a server span exported to the collector. |
+| `OBS‑26` | The AMQP `Publish` helper **MUST** create a producer span (`SpanKind=PRODUCER`) but **MUST NOT** inject `traceparent` onto the AMQP `Headers` map. The producer span exists locally; the context never crosses the wire. This is the publisher half of §6 F1. |
 
 ### 3.4 Event Message Format
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-30` | `Event` JSON: `{ eventId, source, payload, receivedAt }`. |
-| `OBS-31` | `source` **MUST** come from the request body; `payload` is an arbitrary JSON object. |
-| `OBS-32` | `receivedAt` **MUST** be server-assigned ISO-8601 UTC at intake. |
-| `OBS-33` | After enrichment, the message published to `enriched-events` **MUST** be `{ ...Event, enrichment: { tier, region, fetchedAt } }`. |
+| `OBS‑30` | `Event` JSON: `{ eventId, source, payload, receivedAt }`. |
+| `OBS‑31` | `source` **MUST** come from the request body; `payload` is an arbitrary JSON object. |
+| `OBS‑32` | `receivedAt` **MUST** be server-assigned ISO-8601 UTC at intake. |
+| `OBS‑33` | After enrichment, the message published to `enriched-events` **MUST** be `{ ...Event, enrichment: { tier, region, fetchedAt } }`. |
 
 ### 3.5 Enricher Consumer
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-40` | `enricher` **MUST** consume `raw-events` with `prefetch_count=10`. |
-| `OBS-41` | `enricher` **MUST** call `enrichment-api` via HTTP `GET /enrich/:eventId` for each message. |
-| `OBS-42` | The HTTP client **MUST** be wrapped in `otelhttp.NewTransport` so the outbound call produces a client span. |
-| `OBS-43` | `enricher` **MUST** publish the enriched event to `enriched-events` with `message_id=<eventId>`. |
-| `OBS-44` | The AMQP `Consume` helper **MUST** wrap each delivery in a consumer span (`SpanKind=CONSUMER`) but **MUST NOT** extract `traceparent` from `delivery.Headers`. The span is therefore a root on every delivery — disconnected from the producer span. This is the consumer half of §6 F1. |
-| `OBS-45` | The enricher's outbound `Publish` is governed by `OBS-26` — same producer span, same missing inject. |
-| `OBS-46` | On `enrichment-api` failure (5xx or timeout) the consumer **MUST** nack with `requeue=true` once, then on the second failure nack with `requeue=false` (message is dropped — there is no DLQ in V1; F5). |
+| `OBS‑40` | `enricher` **MUST** consume `raw-events` with `prefetch_count=10`. |
+| `OBS‑41` | `enricher` **MUST** call `enrichment-api` via HTTP `GET /enrich/:eventId` for each message. |
+| `OBS‑42` | The HTTP client **MUST** be wrapped in `otelhttp.NewTransport` so the outbound call produces a client span. |
+| `OBS‑43` | `enricher` **MUST** publish the enriched event to `enriched-events` with `message_id=<eventId>`. |
+| `OBS‑44` | The AMQP `Consume` helper **MUST** wrap each delivery in a consumer span (`SpanKind=CONSUMER`) but **MUST NOT** extract `traceparent` from `delivery.Headers`. The span is therefore a root on every delivery — disconnected from the producer span. This is the consumer half of §6 F1. |
+| `OBS‑45` | The enricher's outbound `Publish` is governed by `OBS-26` — same producer span, same missing inject. |
+| `OBS‑46` | On `enrichment-api` failure (5xx or timeout) the consumer **MUST** nack with `requeue=true` once, then on the second failure nack with `requeue=false` (message is dropped — there is no DLQ in V1; F5). |
 
 ### 3.6 Enrichment API
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-50` | `enrichment-api` **MUST** expose `GET /enrich/:eventId` returning `{ tier, region, fetchedAt }` with a deterministic mapping from `eventId` (e.g., hash → `["gold","silver","bronze"][h % 3]`). |
-| `OBS-51` | `enrichment-api` **MUST** be wrapped in `otelhttp` middleware; the inbound span **MUST** attach to the caller's span via standard W3C extraction (the HTTP path **does** propagate context — only the AMQP path doesn't). |
-| `OBS-52` | `enrichment-api` **MUST** add a configurable `LATENCY_MS` (default 0) of `time.Sleep` before responding, used by §6 F2. |
-| `OBS-53` | `enrichment-api` **MUST** expose `GET /healthz`. |
+| `OBS‑50` | `enrichment-api` **MUST** expose `GET /enrich/:eventId` returning `{ tier, region, fetchedAt }` with a deterministic mapping from `eventId` (e.g., hash → `["gold","silver","bronze"][h % 3]`). |
+| `OBS‑51` | `enrichment-api` **MUST** be wrapped in `otelhttp` middleware; the inbound span **MUST** attach to the caller's span via standard W3C extraction (the HTTP path **does** propagate context — only the AMQP path doesn't). |
+| `OBS‑52` | `enrichment-api` **MUST** add a configurable `LATENCY_MS` (default 0) of `time.Sleep` before responding, used by §6 F2. |
+| `OBS‑53` | `enrichment-api` **MUST** expose `GET /healthz`. |
 
 ### 3.7 Persister Consumer
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-60` | `persister` **MUST** consume `enriched-events` with `prefetch_count=10`. |
-| `OBS-61` | `persister` **MUST** insert the event into table `events(event_id UUID PK, source TEXT, payload JSONB, enrichment JSONB, received_at TIMESTAMPTZ, persisted_at TIMESTAMPTZ DEFAULT now())`. |
-| `OBS-62` | `persister` **MUST** use `database/sql` with the `pgx` stdlib driver. |
-| `OBS-63` | `persister` **MUST NOT** wrap the SQL driver with `otelsql` or any equivalent query-span instrumentation — V1 limitation behind §6 F3. |
-| `OBS-64` | `persister`'s `Consume` is governed by `OBS-44` — consumer span emitted, no `traceparent` extracted. The INSERT below has no child span (`OBS-63`), so the persister's tree is a single root span per delivery. |
-| `OBS-65` | On insert failure the consumer **MUST** nack with `requeue=true` (idempotency on PK conflict is acceptable: a no-op). |
+| `OBS‑60` | `persister` **MUST** consume `enriched-events` with `prefetch_count=10`. |
+| `OBS‑61` | `persister` **MUST** insert the event into table `events(event_id UUID PK, source TEXT, payload JSONB, enrichment JSONB, received_at TIMESTAMPTZ, persisted_at TIMESTAMPTZ DEFAULT now())`. |
+| `OBS‑62` | `persister` **MUST** use `database/sql` with the `pgx` stdlib driver. |
+| `OBS‑63` | `persister` **MUST NOT** wrap the SQL driver with `otelsql` or any equivalent query-span instrumentation — V1 limitation behind §6 F3. |
+| `OBS‑64` | `persister`'s `Consume` is governed by `OBS-44` — consumer span emitted, no `traceparent` extracted. The INSERT below has no child span (`OBS-63`), so the persister's tree is a single root span per delivery. |
+| `OBS‑65` | On insert failure the consumer **MUST** nack with `requeue=true` (idempotency on PK conflict is acceptable: a no-op). |
 
 ### 3.8 Telemetry Pipeline
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-70` | All four services **MUST** export traces via OTLP/gRPC to `otel-collector:4317`. |
-| `OBS-71` | The collector **MUST** export to Tempo via OTLP. |
-| `OBS-72` | Sampling **MUST** be head-based at 100% (`AlwaysOn`). Tail sampling and head-rate sampling are V2. |
-| `OBS-73` | Each service **MUST** set `service.name`, `service.version`, and `deployment.environment=dev` resource attributes. |
-| `OBS-74` | Logs **MAY** be plain text on stdout in V1. Structured JSON + trace-ID linking is V2. |
-| `OBS-75` | Prometheus / metrics export **MUST NOT** be wired in V1. The collector pipeline has no metrics receiver/exporter; services do not start a Prometheus HTTP handler. *(Inverted in V2.)* |
+| `OBS‑70` | All four services **MUST** export traces via OTLP/gRPC to `otel-collector:4317`. |
+| `OBS‑71` | The collector **MUST** export to Tempo via OTLP. |
+| `OBS‑72` | Sampling **MUST** be head-based at 100% (`AlwaysOn`). Tail sampling and head-rate sampling are V2. |
+| `OBS‑73` | Each service **MUST** set `service.name`, `service.version`, and `deployment.environment=dev` resource attributes. |
+| `OBS‑74` | Logs **MAY** be plain text on stdout in V1. Structured JSON + trace-ID linking is V2. |
+| `OBS‑75` | Prometheus / metrics export **MUST NOT** be wired in V1. The collector pipeline has no metrics receiver/exporter; services do not start a Prometheus HTTP handler. *(Inverted in V2.)* |
 
 ### 3.9 Operational
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-80` | Each service **MUST** handle `SIGTERM` with graceful shutdown (drain consumer prefetch, close AMQP channel + connection, flush trace exporter, exit ≤ 10 s). |
-| `OBS-81` | Each service **MUST** read connection strings (`AMQP_URL`, `POSTGRES_URL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, etc.) from environment variables. |
-| `OBS-82` | A `Makefile` **MUST** expose targets `up`, `down`, `logs`, `seed` (POSTs N synthetic events). |
-| `OBS-83` | A `chaos/` directory **MUST** contain reproducible scripts to trigger each §6 failure mode. The chaos scripts are the deliverable artifact — V2's progress is measured by re-running them. |
+| `OBS‑80` | Each service **MUST** handle `SIGTERM` with graceful shutdown (drain consumer prefetch, close AMQP channel + connection, flush trace exporter, exit ≤ 10 s). |
+| `OBS‑81` | Each service **MUST** read connection strings (`AMQP_URL`, `POSTGRES_URL`, `OTEL_EXPORTER_OTLP_ENDPOINT`, etc.) from environment variables. |
+| `OBS‑82` | A `Makefile` **MUST** expose targets `up`, `down`, `logs`, `seed` (POSTs N synthetic events). |
+| `OBS‑83` | A `chaos/` directory **MUST** contain reproducible scripts to trigger each §6 failure mode. The chaos scripts are the deliverable artifact — V2's progress is measured by re-running them. |
 
 ### 3.10 V2 — AMQP context propagation (closes F1)
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-100` | `amqpx.Publish` **MUST** inject `traceparent` (and `tracestate`) onto `amqp.Publishing.Headers` using the global `propagation.TextMapPropagator` (`W3C TraceContext`) via an `AmqpHeaderCarrier` adapter that exposes `amqp.Table` as a `TextMapCarrier`. |
-| `OBS-101` | `amqpx.Consume` **MUST** extract a `context.Context` from `delivery.Headers` using the same propagator + carrier, and use it as the parent of the consumer span. |
-| `OBS-102` | The producer span **MUST** include `messaging.message.conversation_id = <eventId>` (the V2-assigned name for the eventId attribute, used to deep-link traces to DB rows in the runbook). |
-| `OBS-103` | Once `OBS-100` + `OBS-101` land, the F1 chaos artifact **MUST** invert: a single connected trace tree per `POST /events`, rooted at `intake-api`'s server span, with descendants spanning all four services. |
+| `OBS‑100` | `amqpx.Publish` **MUST** inject `traceparent` (and `tracestate`) onto `amqp.Publishing.Headers` using the global `propagation.TextMapPropagator` (`W3C TraceContext`) via an `AmqpHeaderCarrier` adapter that exposes `amqp.Table` as a `TextMapCarrier`. |
+| `OBS‑101` | `amqpx.Consume` **MUST** extract a `context.Context` from `delivery.Headers` using the same propagator + carrier, and use it as the parent of the consumer span. |
+| `OBS‑102` | The producer span **MUST** include `messaging.message.conversation_id = <eventId>` (the V2-assigned name for the eventId attribute, used to deep-link traces to DB rows in the runbook). |
+| `OBS‑103` | Once `OBS-100` + `OBS-101` land, the F1 chaos artifact **MUST** invert: a single connected trace tree per `POST /events`, rooted at `intake-api`'s server span, with descendants spanning all four services. |
 
 ### 3.11 V2 — Database query spans (closes F3)
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-110` | `internal/pgstore.Open` **MUST** open the database via `otelsql.Open("pgx", url, otelsql.WithAttributes(semconv.DBSystemPostgreSQL))` instead of the V1 `sql.Open`. |
-| `OBS-111` | `otelsql.RegisterDBStatsMetrics` **MUST** be called on the returned `*sql.DB` so connection-pool metrics flow into the V2 metrics pipeline (§3.12). |
-| `OBS-112` | The persister's consumer span **MUST** therefore have a child `db.exec` span on every `INSERT`, with `db.system=postgresql`, `db.statement` (parameterized SQL), and `db.operation=INSERT`. |
-| `OBS-113` | F3 chaos artifact **MUST** invert: latency between the persister consumer span and its INSERT child is visible in Tempo without external timing. |
+| `OBS‑110` | `internal/pgstore.Open` **MUST** open the database via `otelsql.Open("pgx", url, otelsql.WithAttributes(semconv.DBSystemPostgreSQL))` instead of the V1 `sql.Open`. |
+| `OBS‑111` | `otelsql.RegisterDBStatsMetrics` **MUST** be called on the returned `*sql.DB` so connection-pool metrics flow into the V2 metrics pipeline (§3.12). |
+| `OBS‑112` | The persister's consumer span **MUST** therefore have a child `db.exec` span on every `INSERT`, with `db.system=postgresql`, `db.statement` (parameterized SQL), and `db.operation=INSERT`. |
+| `OBS‑113` | F3 chaos artifact **MUST** invert: latency between the persister consumer span and its INSERT child is visible in Tempo without external timing. |
 
 ### 3.12 V2 — Metrics pipeline (closes F4)
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-120` | Each service **MUST** initialise the OTel Metrics SDK with an OTLP/gRPC exporter pointed at `otel-collector:4317`. (The same collector endpoint as traces, but a different signal type.) |
-| `OBS-121` | Each HTTP service **MUST** record three RED metrics via `otelhttp` middleware's built-in instruments: `http.server.request.duration` (histogram), and the rate/error counts derivable from it. |
-| `OBS-122` | Each AMQP consumer **MUST** record `messaging.consume.duration` (histogram with `messaging.destination.name` + `outcome` ∈ `{ack,nack-requeue,nack-drop}` attributes) and `messaging.consume.dropped` (counter incremented on nack-drop or DLQ route). |
-| `OBS-123` | The collector **MUST** be reconfigured with a metrics pipeline: `otlp` receiver → `batch` processor → `prometheus` exporter listening on `:8889` for Prometheus scrape. |
-| `OBS-124` | A **Prometheus** service **MUST** be added to compose, scraping `otel-collector:8889` every 15s with a 30-day local retention. |
-| `OBS-125` | Grafana **MUST** be reprovisioned with a Prometheus datasource (UID `prometheus`), and a single dashboard JSON (`deploy/grafana/provisioning/dashboards/red.json`) showing rate / error% / p95 latency per service, plus a panel for `messaging.consume.dropped` by queue. |
-| `OBS-126` | F4 chaos artifact **MUST** invert: `chaos/lossy.sh` produces a visible spike on the "messaging consume drops" panel within one scrape interval. |
+| `OBS‑120` | Each service **MUST** initialise the OTel Metrics SDK with an OTLP/gRPC exporter pointed at `otel-collector:4317`. (The same collector endpoint as traces, but a different signal type.) |
+| `OBS‑121` | Each HTTP service **MUST** record three RED metrics via `otelhttp` middleware's built-in instruments: `http.server.request.duration` (histogram), and the rate/error counts derivable from it. |
+| `OBS‑122` | Each AMQP consumer **MUST** record `messaging.consume.duration` (histogram with `messaging.destination.name` + `outcome` ∈ `{ack,nack-requeue,nack-drop}` attributes) and `messaging.consume.dropped` (counter incremented on nack-drop or DLQ route). |
+| `OBS‑123` | The collector **MUST** be reconfigured with a metrics pipeline: `otlp` receiver → `batch` processor → `prometheus` exporter listening on `:8889` for Prometheus scrape. |
+| `OBS‑124` | A **Prometheus** service **MUST** be added to compose, scraping `otel-collector:8889` every 15s with a 30-day local retention. |
+| `OBS‑125` | Grafana **MUST** be reprovisioned with a Prometheus datasource (UID `prometheus`), and a single dashboard JSON (`deploy/grafana/provisioning/dashboards/red.json`) showing rate / error% / p95 latency per service, plus a panel for `messaging.consume.dropped` by queue. |
+| `OBS‑126` | F4 chaos artifact **MUST** invert: `chaos/lossy.sh` produces a visible spike on the "messaging consume drops" panel within one scrape interval. |
 
 ### 3.13 V2 — Dead-letter queues (closes F5)
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-130` | The broker **MUST** declare `raw-events.dlq` and `enriched-events.dlq` (durable, no consumer in V2). |
-| `OBS-131` | Each consumer queue **MUST** be declared with `x-dead-letter-exchange=""` and `x-dead-letter-routing-key=<queue>.dlq` so RabbitMQ routes nack-with-`requeue=false` deliveries to the corresponding DLQ. |
-| `OBS-132` | Consumer error policy: on terminal failure (parse error, repeated handler error past the redelivery budget) the consumer **MUST** nack with `requeue=false`. RabbitMQ then routes to the DLQ. The handler **MUST NOT** drop the message via any other path. |
-| `OBS-133` | The Grafana dashboard from `OBS-125` **MUST** include a "DLQ depth" panel reading `rabbitmq_queue_messages{queue=~".*\\.dlq"}` (via the rabbitmq_exporter container in §3.12). |
-| `OBS-134` | F5 chaos artifact **MUST** invert: `chaos/poison.sh` results in exactly one message on `raw-events.dlq`, the dashboard panel reflects it, and no message is silently dropped. |
+| `OBS‑130` | The broker **MUST** declare `raw-events.dlq` and `enriched-events.dlq` (durable, no consumer in V2). |
+| `OBS‑131` | Each consumer queue **MUST** be declared with `x-dead-letter-exchange=""` and `x-dead-letter-routing-key=<queue>.dlq` so RabbitMQ routes nack-with-`requeue=false` deliveries to the corresponding DLQ. |
+| `OBS‑132` | Consumer error policy: on terminal failure (parse error, repeated handler error past the redelivery budget) the consumer **MUST** nack with `requeue=false`. RabbitMQ then routes to the DLQ. The handler **MUST NOT** drop the message via any other path. |
+| `OBS‑133` | The Grafana dashboard from `OBS-125` **MUST** include a "DLQ depth" panel reading `rabbitmq_queue_messages{queue=~".*\\.dlq"}` (via the rabbitmq_exporter container in §3.12). |
+| `OBS‑134` | F5 chaos artifact **MUST** invert: `chaos/poison.sh` results in exactly one message on `raw-events.dlq`, the dashboard panel reflects it, and no message is silently dropped. |
 
 ### 3.14 V2 — Structured logging with trace correlation
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-140` | Each service **MUST** use `log/slog` with a JSON handler writing to stdout. |
-| `OBS-141` | Each log record **MUST** include `trace_id` and `span_id` fields drawn from the currently-active span context (via a small `slog.Handler` wrapper that reads `trace.SpanContextFromContext`). |
-| `OBS-142` | Records emitted outside any span context **MUST** omit those fields rather than write empty strings. |
-| `OBS-143` | Per-event log lines **MUST** include `event_id` as a top-level field for grep correlation across all four services. |
+| `OBS‑140` | Each service **MUST** use `log/slog` with a JSON handler writing to stdout. |
+| `OBS‑141` | Each log record **MUST** include `trace_id` and `span_id` fields drawn from the currently-active span context (via a small `slog.Handler` wrapper that reads `trace.SpanContextFromContext`). |
+| `OBS‑142` | Records emitted outside any span context **MUST** omit those fields rather than write empty strings. |
+| `OBS‑143` | Per-event log lines **MUST** include `event_id` as a top-level field for grep correlation across all four services. |
 
 ### 3.15 V2 — Tail sampling
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-150` | The collector pipeline **MUST** include a `tail_sampling` processor between `batch` and the trace exporter. |
-| `OBS-151` | The tail-sampling policy **MUST** be: keep all traces with any error span; keep all traces longer than 500 ms; keep 5% of everything else. |
-| `OBS-152` | Service SDKs **MAY** continue head-sampling at `AlwaysOn` (V1 `OBS-72`) — tail sampling at the collector dominates. |
+| `OBS‑150` | The collector pipeline **MUST** include a `tail_sampling` processor between `batch` and the trace exporter. |
+| `OBS‑151` | The tail-sampling policy **MUST** be: keep all traces with any error span; keep all traces longer than 500 ms; keep 5% of everything else. |
+| `OBS‑152` | Service SDKs **MAY** continue head-sampling at `AlwaysOn` (V1 `OBS-72`) — tail sampling at the collector dominates. |
 
 ### 3.16 V2 — SLO + error budget + burn-rate alert
 
 | ID | Requirement |
 |----|-------------|
-| `OBS-160` | The system **MUST** define one SLO: 99% of `POST /events` requests return 2xx in ≤500 ms, measured over a rolling 28-day window. |
-| `OBS-161` | The Grafana dashboard **MUST** include a stat panel showing remaining error-budget %, computed via PromQL against the http server-duration histogram. |
-| `OBS-162` | An alerting rule **MUST** fire on multi-window multi-burn-rate per the SRE workbook: page on (`burn_rate_1h > 14.4` AND `burn_rate_5m > 14.4`); ticket on (`burn_rate_6h > 6` AND `burn_rate_30m > 6`). |
-| `OBS-163` | `RUNBOOK.md` **MUST** exist at the repo root and **MUST** cover the burn-rate page: what fired, what to check first (Grafana dashboard panels, in order), the 90%-of-cases root cause for V2 (a poison-message storm not yet routed to DLQ), and rollback steps. |
+| `OBS‑160` | The system **MUST** define one SLO: 99% of `POST /events` requests return 2xx in ≤500 ms, measured over a rolling 28-day window. |
+| `OBS‑161` | The Grafana dashboard **MUST** include a stat panel showing remaining error-budget %, computed via PromQL against the http server-duration histogram. |
+| `OBS‑162` | An alerting rule **MUST** fire on multi-window multi-burn-rate per the SRE workbook: page on (`burn_rate_1h > 14.4` AND `burn_rate_5m > 14.4`); ticket on (`burn_rate_6h > 6` AND `burn_rate_30m > 6`). |
+| `OBS‑163` | `RUNBOOK.md` **MUST** exist at the repo root and **MUST** cover the burn-rate page: what fired, what to check first (Grafana dashboard panels, in order), the 90%-of-cases root cause for V2 (a poison-message storm not yet routed to DLQ), and rollback steps. |
 
 ---
 
