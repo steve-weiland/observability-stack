@@ -1,16 +1,9 @@
-// Package amqpx is a thin wrapper around rabbitmq/amqp091-go for V1.
+// Package amqpx is a thin wrapper around rabbitmq/amqp091-go.
 //
-// V1 instrumentation:
-//   - Publish creates a producer span (kind=producer) but does NOT inject
-//     traceparent onto the AMQP headers. The span exists locally; the
-//     context never leaves this process.
-//   - Consume creates a consumer span (kind=consumer) but does NOT extract
-//     traceparent from the AMQP headers. The span is therefore a root
-//     span on every delivery — disconnected from the publisher.
-//
-// That asymmetry — spans on both sides of the wire, but no propagation —
-// is the load-bearing F1 bug. V2's diff adds two lines (one Inject in
-// Publish, one Extract in Consume) and the trees fuse.
+// V2: Publish injects traceparent onto amqp.Publishing.Headers; Consume
+// extracts it from delivery.Headers and uses the resulting context as the
+// parent of the consumer span. F1 is closed — the three V1 fragmented
+// trees fuse into one connected tree per request.
 package amqpx
 
 import (
@@ -56,10 +49,7 @@ func DeclareTopology(ch *amqp.Channel) error {
 }
 
 // Publish sends a JSON body to a queue with persistent delivery.
-// Creates a producer span around the publish call.
-//
-// V1: amqp.Publishing.Headers stays nil — no traceparent inject. The
-// producer span exists locally but isn't carried to the consumer. F1.
+// V2: producer span + traceparent injected onto Headers (OBS-100).
 func Publish(ctx context.Context, ch *amqp.Channel, queue, messageID string, body []byte) error {
 	tracer := otel.Tracer("amqpx")
 	ctx, span := tracer.Start(ctx, "amqp.publish "+queue,
@@ -68,10 +58,14 @@ func Publish(ctx context.Context, ch *amqp.Channel, queue, messageID string, bod
 			attribute.String("messaging.system", "rabbitmq"),
 			attribute.String("messaging.destination.name", queue),
 			attribute.String("messaging.message.id", messageID),
+			attribute.String("messaging.message.conversation_id", messageID),
 			attribute.String("messaging.operation", "publish"),
 		),
 	)
 	defer span.End()
+
+	headers := amqp.Table{}
+	otel.GetTextMapPropagator().Inject(ctx, AmqpHeaderCarrier(headers))
 
 	pubCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -85,7 +79,7 @@ func Publish(ctx context.Context, ch *amqp.Channel, queue, messageID string, bod
 			MessageId:    messageID,
 			Timestamp:    time.Now().UTC(),
 			Body:         body,
-			// V1: Headers intentionally nil — V2 will Inject traceparent here.
+			Headers:      headers,
 		},
 	)
 	if err != nil {
@@ -95,13 +89,8 @@ func Publish(ctx context.Context, ch *amqp.Channel, queue, messageID string, bod
 }
 
 // Consume registers a consumer with manual ack and the given prefetch.
-// Wraps each delivery in a consumer span so the work is visible in Tempo.
-// The handler must Ack/Nack each delivery itself.
-//
-// V1: the span starts from `parent` — there's no extraction from
-// d.Headers — so it's a fresh root on every delivery. F1.
-// V2's diff: extract a context from d.Headers and use that as the
-// span parent instead of `parent`.
+// V2: traceparent extracted from delivery.Headers; consumer span is a
+// child of the producer's span across the wire (OBS-101).
 func Consume(
 	parent context.Context,
 	ch *amqp.Channel,
@@ -118,17 +107,21 @@ func Consume(
 		return fmt.Errorf("consume %s: %w", queue, err)
 	}
 	tracer := otel.Tracer("amqpx")
+	propagator := otel.GetTextMapPropagator()
 	go func() {
 		for d := range deliveries {
 			// Goroutine-per-message bounded by prefetch (OBS-40/60).
 			go func(d amqp.Delivery) {
-				// V1: no Extract from d.Headers — the span is rooted.
-				ctx, span := tracer.Start(parent, "amqp.consume "+queue,
+				// V2: extract traceparent from headers (nil-safe — Extract
+				// just returns the input ctx unchanged if Headers is nil).
+				parentCtx := propagator.Extract(parent, AmqpHeaderCarrier(d.Headers))
+				ctx, span := tracer.Start(parentCtx, "amqp.consume "+queue,
 					trace.WithSpanKind(trace.SpanKindConsumer),
 					trace.WithAttributes(
 						attribute.String("messaging.system", "rabbitmq"),
 						attribute.String("messaging.source.name", queue),
 						attribute.String("messaging.message.id", d.MessageId),
+						attribute.String("messaging.message.conversation_id", d.MessageId),
 						attribute.String("messaging.operation", "process"),
 					),
 				)

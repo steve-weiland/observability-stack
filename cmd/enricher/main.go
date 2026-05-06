@@ -1,12 +1,13 @@
 // enricher: AMQP consumer (raw-events) → HTTP GET enrichment-api → AMQP publish (enriched-events).
 //
-// V1 instrumentation:
+// Instrumentation:
 //   - otelhttp.NewTransport on the HTTP client → outbound spans propagate to enrichment-api.
-//   - The AMQP consume produces NO span; ctx is fresh from context.Background() (OBS-44).
-//   - The AMQP publish carries NO traceparent (OBS-45).
-//
-// Net effect: enricher → enrichment-api is a connected 2-span trace, but it has
-// no parent (intake-api's trace is orphaned) and no child (persister's trace is orphaned).
+//   - amqpx.Consume emits a consumer span and extracts traceparent from
+//     delivery.Headers (V2 / PR 1 / OBS-101) — handler ctx is parented on
+//     intake-api's publisher span.
+//   - amqpx.Publish on the outbound side emits a producer span and injects
+//     traceparent onto Headers (V2 / OBS-100) — persister's consumer span
+//     becomes the next link in the same trace.
 package main
 
 import (
@@ -66,7 +67,10 @@ func main() {
 	handler := func(parent context.Context, d amqp.Delivery) {
 		wg.Add(1)
 		defer wg.Done()
-		// V1: parent is just rootCtx — no extraction from d.Headers (OBS-44).
+		// `parent` already carries the extracted trace context from
+		// d.Headers — amqpx.Consume did the Extract before invoking us
+		// (V2 / OBS-101). The HTTP client and outbound Publish below
+		// inherit it transparently.
 		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 		defer cancel()
 
