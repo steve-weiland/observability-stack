@@ -1,8 +1,11 @@
 // persister: AMQP consumer (enriched-events) → Postgres INSERT.
 //
-// V1 instrumentation: NONE on the consume side. The DB driver is a plain
-// sql.Open("pgx", ...) — no otelsql wrapper (OBS-63), so even if a parent
-// span did exist, no INSERT child span would be emitted (§6 F3).
+// Instrumentation:
+//   - amqpx.Consume emits a consumer span parented on the upstream
+//     publisher's context via traceparent extraction (V2 / PR 1 / OBS-101).
+//   - The DB driver is still a plain sql.Open("pgx", ...) — no otelsql
+//     wrapper (OBS-63), so the INSERT below is invisible inside the
+//     consumer span (§6 F3). PR 2 closes that gap.
 package main
 
 import (
@@ -60,7 +63,9 @@ func main() {
 	handler := func(parent context.Context, d amqp.Delivery) {
 		wg.Add(1)
 		defer wg.Done()
-		// V1: parent has no extracted trace context (OBS-64).
+		// `parent` carries the extracted trace context from d.Headers
+		// (V2 / OBS-101). The INSERT inside pgstore.InsertEvent is still
+		// uninstrumented (F3), so the consumer span has no children yet.
 		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 		defer cancel()
 

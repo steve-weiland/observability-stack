@@ -1,7 +1,8 @@
 // intake-api: HTTP producer. POST /events → publish to raw-events.
 //
-// V1 instrumentation: otelhttp middleware on the HTTP handler ONLY.
-// The AMQP publish has no traceparent header (the F1 bug — OBS-26).
+// Instrumentation: otelhttp middleware on the HTTP handler; amqpx.Publish
+// emits a producer span AND injects traceparent onto AMQP headers (V2 / PR 1
+// closed F1 / OBS-100).
 package main
 
 import (
@@ -91,7 +92,7 @@ func main() {
 			writeErr(w, http.StatusInternalServerError, "marshal event")
 			return
 		}
-		// V1: no traceparent header — OBS-26.
+		// amqpx.Publish injects traceparent onto Headers (V2 / OBS-100).
 		if err := amqpx.Publish(r.Context(), ch, amqpx.QueueRawEvents, ev.EventID, body); err != nil {
 			log.Printf("publish failed eventId=%s err=%v", ev.EventID, err)
 			writeErr(w, http.StatusBadGateway, "publish failed")
