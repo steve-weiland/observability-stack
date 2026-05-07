@@ -6,6 +6,35 @@
   "id": null,
   "panels": [
     {
+      "id": 9,
+      "type": "stat",
+      "title": "Firing alerts",
+      "description": "Count of Prometheus alerts currently in the firing state. Reads the synthetic ALERTS{alertstate=\"firing\"} series. 0 = clean. Click through to http://localhost:9090/alerts for the full list and 'how long firing' detail. With no Alertmanager configured (out of V2 scope), this panel + the Prometheus /alerts page are the only places firing alerts surface.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "count(ALERTS{alertstate=\"firing\"}) or vector(0)",
+          "legendFormat": "firing"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"value": null, "color": "green"},
+              {"value": 1, "color": "red"}
+            ]
+          }
+        }
+      },
+      "options": {"colorMode": "background", "graphMode": "none", "textMode": "value_and_name", "reduceOptions": {"calcs": ["lastNotNull"]}},
+      "gridPos": {"h": 4, "w": 24, "x": 0, "y": 0}
+    },
+    {
       "id": 1,
       "type": "timeseries",
       "title": "HTTP request rate (req/s) by service",
@@ -19,7 +48,7 @@
         }
       ],
       "fieldConfig": {"defaults": {"unit": "reqps"}},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0}
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4}
     },
     {
       "id": 2,
@@ -35,7 +64,7 @@
         }
       ],
       "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0}
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4}
     },
     {
       "id": 3,
@@ -51,7 +80,7 @@
         }
       ],
       "fieldConfig": {"defaults": {"unit": "s"}},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8}
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12}
     },
     {
       "id": 4,
@@ -67,7 +96,7 @@
         }
       ],
       "fieldConfig": {"defaults": {"unit": "s"}},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8}
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12}
     },
     {
       "id": 5,
@@ -83,7 +112,7 @@
         }
       ],
       "fieldConfig": {"defaults": {"unit": "reqps"}},
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16}
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 20}
     },
     {
       "id": 6,
@@ -99,7 +128,7 @@
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24}
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 28}
     },
     {
       "id": 7,
@@ -115,7 +144,7 @@
         }
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24}
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 28}
     },
     {
       "id": 8,
@@ -146,7 +175,7 @@
         }
       },
       "options": {"colorMode": "background", "graphMode": "area", "textMode": "auto"},
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 32}
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 36}
     }
   ],
   "refresh": "10s",
@@ -158,5 +187,5 @@
   "timezone": "",
   "title": "Observability Stack — RED + Drops",
   "uid": "obs-red",
-  "version": 1
+  "version": 2
 }
