@@ -60,7 +60,7 @@ log as 7 PR-shaped commits.
   `x-dead-letter-*` queue args. The DLQ depth panel reads RabbitMQ's
   built-in `rabbitmq_prometheus` plugin on `:15692/metrics/per-object`.
 - **Tail sampling** — collector keeps all error traces + all traces
-  >500 ms + 5% of everything else. Services keep head-sampling at
+  >500 ms + 25% of everything else. Services keep head-sampling at
   `AlwaysOn`; the collector decides what reaches Tempo.
 - **Structured logs** — `log/slog` JSON to stdout. Each record carries
   `service.name`, `service.version`, and (when emitted with a span
@@ -119,7 +119,7 @@ After `make seed`:
 4. You should see ~9 spans across all 4 services, including a
    `sql.conn.exec` child of the persister's consumer span.
 
-If tail sampling has dropped your specific request (~95% of normal
+If tail sampling has dropped your specific request (~75% of normal
 ones don't reach Tempo by design), send a slow one to force a keep:
 
 ```bash
@@ -164,7 +164,7 @@ regressed.**
 | F4 | Drop rate unanswerable from any panel | OTel metrics SDK + collector Prom exporter + RED dashboard (PR 3) | `make lossy`; "Messaging consume drops/sec" panel spikes within 1 scrape |
 | F5 | Poison message vanishes | Per-source DLQs via `x-dead-letter-*` (PR 4) + DLQ-depth panel | `make poison`; "DLQ depth" panel shows `raw-events.dlq=1` |
 | — | (new) Logs not searchable by trace | `log/slog` JSON + `traceContextHandler` injecting `trace_id`/`span_id` (PR 5) | `docker compose logs persister \| jq 'select(.trace_id)'` |
-| — | (new) Trace volume unbounded | `tail_sampling` keeps errors + slow + 5% (PR 6) | After a 20-event burst, Tempo holds ~1 trace; error/slow paths always preserved |
+| — | (new) Trace volume unbounded | `tail_sampling` keeps errors + slow + 25% (PR 6, baseline raised in PR 9) | After a 20-event burst, Tempo holds ~5 traces; error/slow paths always preserved |
 | — | (new) No SLO | 99%/500ms/28d + multi-window multi-burn-rate alerts + RUNBOOK (PR 7) | `slo:intake_budget_burn_pct:28d` recorded; firing-alerts banner reads `ALERTS{alertstate="firing"}` |
 
 The diff between `git tag v1.0.0` and `git tag v2.0.0` is the
@@ -235,6 +235,34 @@ the alert *rules*, OBS-163 mandates the *runbook*. Routing
 (Slack/email/pager) is a deployment concern, intentionally V3-onward.
 For V2, the firing-alerts banner + Prometheus `/alerts` page are the
 canonical surfaces.
+
+**Exemplars × tail sampling — the 25% baseline (V3 PR 9).** The two
+features observe traces at different stages of the pipeline and
+don't naturally cooperate:
+
+- The OTel-Go SDK records an exemplar's `trace_id` on every histogram
+  bucket increment, regardless of what tail sampling will later
+  decide.
+- The collector's tail sampler, running on a separate path, drops
+  traces by policy.
+
+If the baseline keep-rate is 5%, ~95% of fast-bucket exemplars in
+Prometheus point at trace IDs Tempo never received. Clicking such a
+dot on the p95 panel returns "trace not found." Exemplars on
+slow-bucket dots still resolve (those traces match the `keep-slow`
+policy), so the diagnostic value isn't lost — but the demo
+experience is poor.
+
+V3 PR 9 raised the baseline to **25%**. Errors and slow traces are
+still always kept (the load-bearing diagnostic policies), and 75% of
+fast trace volume is still discarded — the storage savings story
+survives. The trade-off is explicit: ~5× the baseline volume buys
+reliable exemplar click-through.
+
+Production paths to fully solve this (none implemented in V3): match
+SDK head-sampling rate to the tail-sampling baseline, or use OTel's
+consistent trace-ID-based sampling so the SDK and collector make the
+same decision deterministically.
 
 ## What's next (V3 candidates)
 

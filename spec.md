@@ -40,7 +40,7 @@ V2 PR order (one PR each):
    F1 + F3 once cross-service traces exist.)
 4. **F5** — Per-source dead-letter queues + Grafana panel for DLQ depth.
 5. Structured JSON logs with `trace_id`/`span_id` injection (`log/slog`).
-6. Tail sampling in the collector — keep all errors + slow + 5% baseline.
+6. Tail sampling in the collector — keep all errors + slow + 25% baseline.
 7. `RUNBOOK.md` — one runbook per the study plan, scoped to the
    highest-blast-radius V2 alert (burn-rate page).
 
@@ -242,7 +242,7 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | ID | Requirement |
 |----|-------------|
 | `OBS‑150` | The collector pipeline **MUST** include a `tail_sampling` processor between `batch` and the trace exporter. |
-| `OBS‑151` | The tail-sampling policy **MUST** be: keep all traces with any error span; keep all traces longer than 500 ms; keep 5% of everything else. |
+| `OBS‑151` | The tail-sampling policy **MUST** be: keep all traces with any error span; keep all traces longer than 500 ms; keep 25% of everything else. The 25% baseline (raised from 5% in V3 PR 9) ensures most exemplar `trace_id`s captured on the dashboard's histogram panels resolve to a stored trace — see also `OBS‑184`. |
 | `OBS‑152` | Service SDKs **MAY** continue head-sampling at `AlwaysOn` (V1 `OBS-72`) — tail sampling at the collector dominates. |
 
 ### 3.16 V2 — SLO + error budget + burn-rate alert
@@ -400,7 +400,7 @@ study plan calls for:
 | New deliverable | What it adds | V2 PR |
 |---|---|-----|
 | Structured JSON logs with `trace_id`/`span_id` | `log/slog` JSON handler wrapping span context; `event_id` always top-level for grep correlation. (§3.14) | **PR 5** |
-| Tail sampling | Collector-side: keep all errors + slow + 5% baseline. (§3.15) | **PR 6** |
+| Tail sampling | Collector-side: keep all errors + slow + 25% baseline. (§3.15) | **PR 6** *(baseline raised to 25% in PR 9)* |
 | Runbook | `RUNBOOK.md` for the burn-rate page. (§3.16) | **PR 7** |
 
 ---
@@ -430,7 +430,7 @@ study plan calls for:
 | Q19 | Prometheus deployment — full Prom server in compose, or just expose scrape endpoint and let user attach external? | **Full Prom server in compose** (`prom/prometheus:v3.7.x`), 30-day retention, Grafana datasource pointed at it. `docker compose up` must produce a working dashboard end-to-end without external dependencies. |
 | Q20 | SLO target? | **99% of `POST /events` return 2xx in ≤500 ms over a rolling 28-day window.** Picked because (a) a single-objective SLO is enough portfolio surface; (b) 99%/28d is the canonical SRE-workbook example, so the burn-rate math is easy to validate against a known reference; (c) ≤500ms is comfortably above the V1 happy-path budget (~50ms) so the alert isn't dominated by noise. |
 | Q21 | DLQ shape — per-source queues or a single shared DLQ? | **Per-source.** `raw-events.dlq` and `enriched-events.dlq`. Standard pattern; lets the dashboard show drop rate per producer queue. |
-| Q22 | Tail-sampling policy? | **Three-policy stack: keep all errors; keep all traces > 500 ms; keep 5% of everything else.** Matches the SLO target so any SLO-violating request is preserved by definition. |
+| Q22 | Tail-sampling policy? | **Three-policy stack: keep all errors; keep all traces > 500 ms; keep 25% of everything else.** Matches the SLO target so any SLO-violating request is preserved by definition. *(Baseline started at 5% in V2 PR 6; V3 PR 9 raised it to 25% to make exemplar click-through reliable — see README "Exemplars vs tail sampling".)* |
 | Q23 | Structured logging library? | **`log/slog` (stdlib).** Go 1.21+. JSON handler. Single small wrapper to inject `trace_id`/`span_id` from span context. No external dep. |
 | Q24 | Burn-rate alert shape? | **Multi-window multi-burn-rate** per the SRE workbook §5: page on (1h × 14.4 AND 5m × 14.4); ticket on (6h × 6 AND 30m × 6). Two-window AND filters single-blip noise without hiding sustained slow burns. |
 | Q25 | Log shipper — Promtail or Grafana Alloy? | **Alloy.** Promtail was deprecated in 2024 in favour of Alloy. Alloy is single-binary, has the same docker-discovery story, and uses the OTel-shaped config language. New portfolio code should use the current standard. |
