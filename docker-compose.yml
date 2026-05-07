@@ -88,6 +88,7 @@ services:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.retention.time=30d"
       - "--web.enable-lifecycle"
+      - "--enable-feature=exemplar-storage"   # V3 PR 9
     volumes:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./deploy/prometheus-rules.yml:/etc/prometheus/rules.yml:ro
@@ -123,6 +124,7 @@ services:
     environment:
       AMQP_URL: amqp://guest:guest@rabbitmq:5672/
       OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
+      OTEL_METRICS_EXEMPLAR_FILTER: trace_based   # V3 PR 9: explicit (also the SDK default)
       PORT: "8080"
     ports:
       - "8090:8080"
@@ -140,6 +142,7 @@ services:
         SERVICE: enrichment-api
     environment:
       OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
+      OTEL_METRICS_EXEMPLAR_FILTER: trace_based   # V3 PR 9: explicit (also the SDK default)
       PORT: "8081"
       LATENCY_MS: "${LATENCY_MS:-0}"
     ports:
@@ -158,6 +161,7 @@ services:
       AMQP_URL: amqp://guest:guest@rabbitmq:5672/
       ENRICHMENT_API_URL: http://enrichment-api:8081
       OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
+      OTEL_METRICS_EXEMPLAR_FILTER: trace_based   # V3 PR 9: explicit (also the SDK default)
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -176,6 +180,7 @@ services:
       AMQP_URL: amqp://guest:guest@rabbitmq:5672/
       POSTGRES_URL: postgres://obs:obs@postgres:5432/obs?sslmode=disable
       OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
+      OTEL_METRICS_EXEMPLAR_FILTER: trace_based   # V3 PR 9: explicit (also the SDK default)
     depends_on:
       rabbitmq:
         condition: service_healthy

@@ -51,6 +51,10 @@ exporters:
     # so the dashboard can group by service.
     resource_to_telemetry_conversion:
       enabled: true
+    # V3 PR 9: emit OpenMetrics text format so exemplars survive the
+    # OTLP → Prom conversion. Prometheus' exemplar-storage feature
+    # only ingests exemplars from OpenMetrics, not classic Prom format.
+    enable_open_metrics: true
   debug:
     verbosity: basic
 

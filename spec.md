@@ -265,6 +265,16 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | `OBS‑174` | The Tempo datasource **MUST** include a `tracesToLogsV2` block targeting the Loki datasource, with `service.name` mapped to the `service_name` Loki label. Clicking a span in Tempo **MUST** open a Loki query for that trace's logs. |
 | `OBS‑175` | The RED dashboard **MUST** include a Loki Logs panel showing recent `ERROR` lines. |
 
+### 3.18 V3 — Exemplars
+
+| ID | Requirement |
+|----|-------------|
+| `OBS‑180` | Each service **MUST** record metric exemplars when a sampled trace is active (Q29). The OTel-Go default `trace_based` exemplar filter satisfies this; **MUST** be set explicitly via `OTEL_METRICS_EXEMPLAR_FILTER=trace_based` for reproducibility. |
+| `OBS‑181` | The collector's `prometheus` exporter **MUST** be configured with `enable_open_metrics: true` so exemplars survive the OTLP→Prometheus conversion (Prometheus' exemplar storage only ingests the OpenMetrics text format). |
+| `OBS‑182` | Prometheus **MUST** run with `--enable-feature=exemplar-storage` so the exemplars are persisted and queryable. |
+| `OBS‑183` | The Grafana Prometheus datasource **MUST** include `exemplarTraceIdDestinations` mapping the `trace_id` exemplar label to the Tempo datasource. |
+| `OBS‑184` | Histogram-based dashboard panels (HTTP p95, messaging consume p95) **MUST** opt-in to exemplar rendering via `"exemplar": true` on each query. Clicking a dot **MUST** open the matching trace in Tempo. |
+
 ---
 
 ## 4. Inputs / Outputs

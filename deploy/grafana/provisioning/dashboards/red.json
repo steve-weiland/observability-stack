@@ -70,13 +70,14 @@
       "id": 3,
       "type": "timeseries",
       "title": "HTTP p95 latency by service",
-      "description": "RED — Duration (p95). histogram_quantile over otelhttp histograms.",
+      "description": "RED — Duration (p95). histogram_quantile over otelhttp histograms. V3 PR 9: exemplar dots on the timeseries deep-link to the representative trace.",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
           "refId": "A",
           "expr": "histogram_quantile(0.95, sum by (service_name, le) (rate(http_server_request_duration_seconds_bucket[5m])))",
-          "legendFormat": "{{service_name}}"
+          "legendFormat": "{{service_name}}",
+          "exemplar": true
         }
       ],
       "fieldConfig": {"defaults": {"unit": "s"}},
@@ -86,13 +87,14 @@
       "id": 4,
       "type": "timeseries",
       "title": "Messaging consume duration p95 by queue",
-      "description": "Per-queue consume p95 from amqpx's messaging.consume.duration histogram.",
+      "description": "Per-queue consume p95 from amqpx's messaging.consume.duration histogram. V3 PR 9: exemplar dots deep-link to the representative trace.",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
         {
           "refId": "A",
           "expr": "histogram_quantile(0.95, sum by (messaging_destination_name, le) (rate(messaging_consume_duration_seconds_bucket[5m])))",
-          "legendFormat": "{{messaging_destination_name}}"
+          "legendFormat": "{{messaging_destination_name}}",
+          "exemplar": true
         }
       ],
       "fieldConfig": {"defaults": {"unit": "s"}},
