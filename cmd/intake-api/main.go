@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/steveweiland/observability-stack/internal/amqpx"
 	"github.com/steveweiland/observability-stack/internal/event"
+	"github.com/steveweiland/observability-stack/internal/logsx"
 	"github.com/steveweiland/observability-stack/internal/otelinit"
 )
 
@@ -39,6 +41,8 @@ type intakeResponse struct {
 func main() {
 	rootCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	slog.SetDefault(logsx.Init(serviceName, "0.1.0"))
 
 	shutdownTrace, err := otelinit.Init(rootCtx, serviceName, "0.1.0")
 	if err != nil {
@@ -94,7 +98,9 @@ func main() {
 		}
 		// amqpx.Publish injects traceparent onto Headers (V2 / OBS-100).
 		if err := amqpx.Publish(r.Context(), ch, amqpx.QueueRawEvents, ev.EventID, body); err != nil {
-			log.Printf("publish failed eventId=%s err=%v", ev.EventID, err)
+			slog.ErrorContext(r.Context(), "publish failed",
+				slog.String("event_id", ev.EventID),
+				slog.Any("error", err))
 			writeErr(w, http.StatusBadGateway, "publish failed")
 			return
 		}
@@ -110,14 +116,14 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {
-		log.Printf("intake-api listening on %s", addr)
+		slog.Info("listening", slog.String("addr", addr))
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}
 	}()
 
 	<-rootCtx.Done()
-	log.Println("shutdown: draining HTTP server")
+	slog.Info("shutdown: draining HTTP server")
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer stopCancel()
 	_ = server.Shutdown(stopCtx)
