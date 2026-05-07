@@ -17,6 +17,7 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -170,6 +171,7 @@ func Publish(ctx context.Context, ch *amqp.Channel, queue, messageID string, bod
 	)
 	if err != nil {
 		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 	}
 	return err
 }
@@ -223,8 +225,13 @@ func Consume(
 					_ = d.Ack(false)
 				case OutcomeNackRequeue:
 					_ = d.Nack(false, true)
+					// Mark the span as error so tail-sampling keep-errors
+					// holds onto the trace (even transient failures should
+					// be available for post-mortem).
+					span.SetStatus(codes.Error, "consumer returned nack_requeue")
 				case OutcomeNackDrop:
 					_ = d.Nack(false, false)
+					span.SetStatus(codes.Error, "consumer returned nack_drop")
 				}
 
 				dur := time.Since(start).Seconds()
