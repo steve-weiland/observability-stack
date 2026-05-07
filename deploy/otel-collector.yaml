@@ -1,11 +1,14 @@
-# V2 OpenTelemetry Collector config (PR 3).
+# V2 OpenTelemetry Collector config (last touched PR 6).
 #
 # Two pipelines:
-#   traces:  OTLP/gRPC → batch → OTLP/gRPC to Tempo
+#   traces:  OTLP/gRPC → tail_sampling → batch → OTLP/gRPC to Tempo
 #   metrics: OTLP/gRPC → batch → Prometheus exporter on :8889 (Prom scrapes)
 #
-# Tail sampling lands in PR 6; SLO+burn-rate alert rules live in
-# Prometheus, not here.
+# tail_sampling (PR 6 / OBS-150/151): three-policy stack — keep all
+# errors, keep all traces > 500 ms, keep 5% of everything else. The
+# policies OR together (a trace matching any single policy is kept).
+# Services keep head-sampling at AlwaysOn (OBS-152) so the collector
+# sees every span; tail sampling decides which whole traces ship to Tempo.
 receivers:
   otlp:
     protocols:
@@ -13,6 +16,26 @@ receivers:
         endpoint: 0.0.0.0:4317
 
 processors:
+  # tail_sampling buffers spans grouped by trace_id, waits decision_wait
+  # for late spans, then applies the policies. Memory bound is num_traces.
+  tail_sampling:
+    decision_wait: 10s
+    num_traces: 50000
+    expected_new_traces_per_sec: 100
+    policies:
+      - name: keep-errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: keep-slow
+        type: latency
+        latency:
+          threshold_ms: 500
+      - name: baseline-5pct
+        type: probabilistic
+        probabilistic:
+          sampling_percentage: 5
+
   batch:
     send_batch_size: 256
     timeout: 1s
@@ -35,7 +58,9 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      # tail_sampling FIRST so the decision is made on the full trace,
+      # then batch for export efficiency.
+      processors: [tail_sampling, batch]
       exporters: [otlp_grpc/tempo, debug]
     metrics:
       receivers: [otlp]
