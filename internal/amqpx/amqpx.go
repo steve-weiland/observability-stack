@@ -1,14 +1,11 @@
 // Package amqpx is a thin wrapper around rabbitmq/amqp091-go.
 //
 // V2 (PR 1): Publish injects traceparent; Consume extracts it.
-// V2 (PR 3): Consume also records two metrics per delivery —
-//   - messaging.consume.duration (histogram, attrs: queue, outcome)
-//   - messaging.consume.dropped  (counter, attrs: queue)
-//
-// Handlers now return an Outcome rather than calling d.Ack/d.Nack
-// themselves. amqpx maps Outcome → ack/nack and tags the duration
-// histogram with the outcome — that's the single source of truth for
-// the F4 dashboard panels.
+// V2 (PR 3): Consume records duration + dropped metrics; handlers return
+//            Outcome and amqpx Ack/Nacks itself.
+// V2 (PR 4): DeclareTopology declares per-source DLQs and configures the
+//            source queues with x-dead-letter-* args, so a NackDrop is
+//            routed to <queue>.dlq instead of vanishing.
 package amqpx
 
 import (
@@ -24,10 +21,13 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// Queue names — both queues durable, both consumers manual-ack (OBS-10/11/12).
+// Queue names — both source queues durable, both consumers manual-ack
+// (OBS-10/11/12). V2 / PR 4 adds per-source DLQs (OBS-130/131).
 const (
-	QueueRawEvents      = "raw-events"
-	QueueEnrichedEvents = "enriched-events"
+	QueueRawEvents         = "raw-events"
+	QueueEnrichedEvents    = "enriched-events"
+	QueueRawEventsDLQ      = "raw-events.dlq"
+	QueueEnrichedEventsDLQ = "enriched-events.dlq"
 )
 
 // Outcome reports what the handler decided about a delivery; amqpx
@@ -99,11 +99,36 @@ func Connect(url string) (*amqp.Connection, *amqp.Channel, error) {
 	return conn, ch, nil
 }
 
-// DeclareTopology declares both V2 queues. Idempotent.
+// DeclareTopology declares the V2 topology — two source queues + two
+// DLQs. Each source queue is configured with `x-dead-letter-exchange=""`
+// (default exchange) and `x-dead-letter-routing-key=<queue>.dlq` so that
+// any RabbitMQ-level message rejection (Nack with requeue=false, TTL
+// expiry, queue length limit) is routed to its DLQ rather than dropped
+// (OBS-131).
+//
+// Note: declaring an existing queue with mismatched args raises a
+// RabbitMQ PRECONDITION_FAILED (channel error). When upgrading a
+// V1-era broker to this V2 topology, wipe the broker's data dir
+// (`docker compose down rabbitmq -v`) before bringing the stack up.
 func DeclareTopology(ch *amqp.Channel) error {
-	for _, q := range []string{QueueRawEvents, QueueEnrichedEvents} {
+	// DLQs first — plain durable queues, no consumers.
+	for _, q := range []string{QueueRawEventsDLQ, QueueEnrichedEventsDLQ} {
 		if _, err := ch.QueueDeclare(q, true /* durable */, false, false, false, nil); err != nil {
 			return fmt.Errorf("declare %s: %w", q, err)
+		}
+	}
+	// Source queues with DLX args pointing at their respective DLQs.
+	sources := map[string]string{
+		QueueRawEvents:      QueueRawEventsDLQ,
+		QueueEnrichedEvents: QueueEnrichedEventsDLQ,
+	}
+	for src, dlq := range sources {
+		args := amqp.Table{
+			"x-dead-letter-exchange":    "", // default exchange
+			"x-dead-letter-routing-key": dlq,
+		}
+		if _, err := ch.QueueDeclare(src, true /* durable */, false, false, false, args); err != nil {
+			return fmt.Errorf("declare %s: %w", src, err)
 		}
 	}
 	return nil

@@ -4,7 +4,7 @@
 # Host port matrix (Q14):
 #   intake-api      :8090    (container :8080 — 8080 squatted on this dev box)
 #   enrichment-api  :8081
-#   RabbitMQ AMQP   :5672    mgmt UI :15672
+#   RabbitMQ AMQP   :5672    mgmt UI :15672    Prom :15692 (V2 PR 4)
 #   Postgres        :6432    (container :5432 — 5432 squatted on this dev box)
 #   OTel collector  :4317    (OTLP/gRPC), :8889 (Prom scrape — V2 PR 3)
 #   Tempo HTTP API  :3200
@@ -16,6 +16,7 @@ services:
     ports:
       - "5672:5672"
       - "15672:15672"
+      - "15692:15692"   # V2 PR 4: rabbitmq_prometheus plugin (built into 3.13-management)
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "ping"]
       interval: 5s

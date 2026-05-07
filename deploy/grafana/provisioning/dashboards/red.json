@@ -84,6 +84,38 @@
       ],
       "fieldConfig": {"defaults": {"unit": "reqps"}},
       "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16}
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "DLQ depth by queue (V2 PR 4)",
+      "description": "F5 — poison messages now land in *.dlq instead of vanishing. Pulls rabbitmq_queue_messages from RabbitMQ's built-in prometheus plugin.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rabbitmq_queue_messages{queue=~\".*\\\\.dlq\"}",
+          "legendFormat": "{{queue}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24}
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Source queue depth (backlog)",
+      "description": "Working queues; should hover near zero when consumers keep up. Pulls rabbitmq_queue_messages from the prometheus plugin.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rabbitmq_queue_messages{queue=~\"raw-events|enriched-events\"}",
+          "legendFormat": "{{queue}}"
+        }
+      ],
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24}
     }
   ],
   "refresh": "10s",
