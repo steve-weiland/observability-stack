@@ -98,7 +98,8 @@ done
 
 | URL | What's there |
 |---|---|
-| http://localhost:3030/d/obs-red | **Grafana dashboard** — firing-alerts banner (top), RED panels per service, consume duration + drops by queue, DLQ depth, source queue depth, error-budget burned (28d). Anonymous Admin gets you the dashboard; sign in at `/login` as `admin` / `admin` to use Query History or save starred queries (identity-bound features). |
+| http://localhost:3030/d/obs-red | **Grafana RED dashboard** — firing-alerts banner (top), RED panels per service, consume duration + drops by queue, DLQ depth, source queue depth, error-budget burned (28d). Anonymous Admin gets you the dashboard; sign in at `/login` as `admin` / `admin` to use Query History or save starred queries (identity-bound features). |
+| http://localhost:3030/d/obs-use | **Grafana USE dashboard** *(V3 PR 10)* — RabbitMQ + Postgres + Host U/S/E (Utilization / Saturation / Errors). Cross-link button at the top of the RED dashboard goes here and back. Host panels read the Linux VM under Docker Desktop, not the macOS host — relative trends only. |
 | http://localhost:3030/explore | **Tempo Search** — pick datasource Tempo → Search tab → Service Name dropdown → click any trace. **Use Search/TraceQL, not Drilldown** (Drilldown needs Tempo's metrics-generator, which V2 deliberately doesn't enable). TraceQL filter: `{ resource.service.name = "intake-api" }` |
 | http://localhost:9090/alerts | **Prometheus alerts page** — authoritative list of every rule, state (`inactive`/`pending`/`firing`), and how long. With no Alertmanager configured, this is the canonical "did anything fire?" view |
 | http://localhost:9090/targets | Prometheus scrape-target health — both `otel-collector:8889` and `rabbitmq:15692` should read `up` |

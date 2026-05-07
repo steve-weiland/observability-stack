@@ -76,11 +76,16 @@ services:
     command: ["--config=/etc/otel-collector.yaml"]
     volumes:
       - ./deploy/otel-collector.yaml:/etc/otel-collector.yaml:ro
+      # V3 PR 10: hostmetrics scrapers read /proc and /sys via /hostfs.
+      # On macOS Docker Desktop these are the Linux VM's, not the host.
+      - /proc:/hostfs/proc:ro
+      - /sys:/hostfs/sys:ro
     ports:
       - "4317:4317"
       - "8889:8889"   # V2 PR 3: Prometheus scrape target
     depends_on:
       - tempo
+      - postgres        # V3 PR 10: postgresqlreceiver needs the DB up
 
   prometheus:
     image: prom/prometheus:v3.11.3
