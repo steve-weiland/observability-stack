@@ -99,9 +99,11 @@ services:
   grafana:
     image: grafana/grafana:13.0.1
     environment:
+      # Anonymous Admin so dashboards render without a login. The login
+      # form stays reachable at /login for identity-bound features
+      # (Query History, starred queries) — sign in as admin / admin.
       GF_AUTH_ANONYMOUS_ENABLED: "true"
       GF_AUTH_ANONYMOUS_ORG_ROLE: "Admin"
-      GF_AUTH_DISABLE_LOGIN_FORM: "true"
       GF_FEATURE_TOGGLES_ENABLE: "traceqlEditor"
     volumes:
       - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
