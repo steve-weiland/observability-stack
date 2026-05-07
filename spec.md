@@ -2,7 +2,7 @@
 
 | Field   | Value         |
 |---------|---------------|
-| Version | 0.5 (V2 complete) |
+| Version | 0.6 (V3 draft) |
 | Author  | Steve Weiland |
 | Date    | 2026-05-05    |
 | Status  | Draft         |
@@ -43,6 +43,23 @@ V2 PR order (one PR each):
 6. Tail sampling in the collector — keep all errors + slow + 5% baseline.
 7. `RUNBOOK.md` — one runbook per the study plan, scoped to the
    highest-blast-radius V2 alert (burn-rate page).
+
+V3 stretches the stack toward production-realistic observability
+without changing the V2 service surface. Four PRs:
+
+8. **Loki + Grafana Alloy** for log aggregation. Alloy discovers Docker
+   containers, parses our `log/slog` JSON, and writes to Loki. Tempo's
+   "Trace to logs" deep-link on a span jumps to the matching log lines.
+9. **Exemplars** — bind a metric histogram bucket sample to a trace ID,
+   so the p95 panel can deep-link to a representative slow trace.
+10. **USE metrics** (Utilisation / Saturation / Errors) on RabbitMQ +
+    Postgres + the host, via OTel collector receivers
+    (`postgresqlreceiver`, `hostmetricsreceiver`) feeding the existing
+    metrics pipeline. New `Resources — USE` dashboard cross-linked
+    from RED.
+11. **Showcase traffic driver** (`make showcase`) — drives steady +
+    bursty + slow + poison traffic for 5 min so every dashboard
+    panel does something interesting on demand. Live demo aid.
 
 ---
 
@@ -395,6 +412,13 @@ study plan calls for:
 | Q22 | Tail-sampling policy? | **Three-policy stack: keep all errors; keep all traces > 500 ms; keep 5% of everything else.** Matches the SLO target so any SLO-violating request is preserved by definition. |
 | Q23 | Structured logging library? | **`log/slog` (stdlib).** Go 1.21+. JSON handler. Single small wrapper to inject `trace_id`/`span_id` from span context. No external dep. |
 | Q24 | Burn-rate alert shape? | **Multi-window multi-burn-rate** per the SRE workbook §5: page on (1h × 14.4 AND 5m × 14.4); ticket on (6h × 6 AND 30m × 6). Two-window AND filters single-blip noise without hiding sustained slow burns. |
+| Q25 | Log shipper — Promtail or Grafana Alloy? | **Alloy.** Promtail was deprecated in 2024 in favour of Alloy. Alloy is single-binary, has the same docker-discovery story, and uses the OTel-shaped config language. New portfolio code should use the current standard. |
+| Q26 | Loki — single-binary or microservices? | **Single-binary** (`grafana/loki:3.x`) with `boltdb-shipper` index + filesystem chunk store. Matches Tempo's V2 deployment shape. |
+| Q27 | Postgres metrics — `postgres_exporter` or OTel `postgresqlreceiver`? | **`postgresqlreceiver`** in the existing collector. Keeps everything OTel-native (the original Build 5 choice); one fewer container; receiver feeds the same metrics pipeline that already exports to `:8889`. |
+| Q28 | Host metrics — `node_exporter` or OTel `hostmetricsreceiver`? | **`hostmetricsreceiver`.** Same single-SDK rationale as Q27. Caveat: on macOS Docker Desktop these are the Linux VM's metrics, not the host's. Documented in the dashboard panel description. |
+| Q29 | Exemplar reservoir? | **OTel-Go default per-bucket histogram exemplars** with `AlwaysOnFilter`. Per-bucket samples cover the latency distribution; the dot is the trace-id deep-link target. |
+| Q30 | One dashboard or two? | **Two**, cross-linked. RED stays the day-to-day. New `Resources — USE` (uid `obs-use`) opens with one click from RED and vice-versa. RED is already 9 panels — adding 8 USE panels would push the SLO surface below the fold. |
+| Q31 | Showcase — service-side latency header (`X-Latency-MS`) or restart-with-LATENCY_MS=600? | **Header.** Five-line addition to `enrichment-api`, no mid-run rebuilds breaking the trace flow. The header path is portfolio-cleaner — the slow-event mechanism is parameterised per-event rather than per-deployment. |
 
 ---
 
@@ -415,3 +439,4 @@ study plan calls for:
 | 0.3     | 2026-05-05 | Steve Weiland | Reconciled `OBS-26`/44/45/64 with the implementation: producer + consumer spans **do** exist in V1 (otherwise the persister is invisible and the F1 evidence is asymmetric). The deliberate omission is purely traceparent inject/extract on AMQP. F1 row in §6 rewritten to describe the three concrete trees. |
 | 0.4     | 2026-05-05 | Steve Weiland | V2 draft. Added §3.10–3.16 (AMQP propagation, otelsql, metrics pipeline, DLQ, structured logs with trace correlation, tail sampling, SLO + burn-rate alert). Inverted §6 chaos table to V1→V2 form with PR mapping. §5 rewritten — V2 closes most V1 deferrals, only exemplars/USE/Loki/TS/scaling/auth remain out of scope. Resolved Q16–Q24. |
 | 0.5     | 2026-05-07 | Steve Weiland | V2 implementation complete. All 7 V2 PRs merged: PR 1 (F1 / AMQP propagation), PR 2 (F3 / otelsql), PR 3 (F4 / metrics + dashboard), PR 4 (F5 / DLQs), PR 5 (structured logs), PR 6 (tail sampling), PR 7 (SLO recording rules + burn-rate alerts + RUNBOOK.md). All chaos artifacts inverted; all `OBS-1xx` requirements satisfied. |
+| 0.6     | 2026-05-07 | Steve Weiland | V3 draft. §1 extended with the V3 PR sequence (PRs 8-11): Loki + Alloy, exemplars, USE metrics, showcase traffic driver. Resolved Q25-Q31. §3.17–3.19 to be added per-PR; spec bumps to "V3 complete" once all four merge. |
