@@ -176,6 +176,29 @@
       },
       "options": {"colorMode": "background", "graphMode": "area", "textMode": "auto"},
       "gridPos": {"h": 8, "w": 24, "x": 0, "y": 36}
+    },
+    {
+      "id": 10,
+      "type": "logs",
+      "title": "Recent ERROR logs (V3 PR 8)",
+      "description": "From Loki, populated by Alloy parsing each service's slog JSON output. Lines retain trace_id/span_id as structured metadata; click an ERROR line to deep-link into Tempo.",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{level=\"ERROR\"}",
+          "queryType": "range"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "dedupStrategy": "none",
+        "enableLogDetails": true
+      },
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 44}
     }
   ],
   "refresh": "10s",

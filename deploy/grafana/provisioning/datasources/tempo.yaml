@@ -1,5 +1,4 @@
-# Grafana datasource provisioning — Tempo as the V1 trace store.
-# No Prometheus / Loki here in V1 (Q12 / V2 work).
+# Grafana Tempo datasource (V1 trace store; V3 PR 8 wires Trace→Logs).
 apiVersion: 1
 
 datasources:
@@ -12,3 +11,14 @@ datasources:
     editable: false
     jsonData:
       httpMethod: GET
+      # V3 PR 8: clicking a span in Tempo opens a Loki query for that span's
+      # service + trace_id. The span's resource.service.name attribute is
+      # mapped to the Loki label "service_name" Alloy promotes.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: "-5m"
+        spanEndTimeShift: "5m"
+        filterByTraceID: true
+        tags:
+          - key: "service.name"
+            value: "service_name"
