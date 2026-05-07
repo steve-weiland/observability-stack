@@ -13,6 +13,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"sync"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/steveweiland/observability-stack/internal/amqpx"
 	"github.com/steveweiland/observability-stack/internal/event"
+	"github.com/steveweiland/observability-stack/internal/logsx"
 	"github.com/steveweiland/observability-stack/internal/otelinit"
 	"github.com/steveweiland/observability-stack/internal/pgstore"
 )
@@ -32,6 +34,8 @@ const serviceName = "persister"
 func main() {
 	rootCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	slog.SetDefault(logsx.Init(serviceName, "0.1.0"))
 
 	shutdownTrace, err := otelinit.Init(rootCtx, serviceName, "0.1.0")
 	if err != nil {
@@ -68,11 +72,15 @@ func main() {
 
 		var ev event.Event
 		if err := json.Unmarshal(d.Body, &ev); err != nil {
-			log.Printf("parse error messageId=%s err=%v", d.MessageId, err)
+			slog.ErrorContext(ctx, "parse error",
+				slog.String("message_id", d.MessageId),
+				slog.Any("error", err))
 			return amqpx.OutcomeNackDrop
 		}
 		if err := pgstore.InsertEvent(ctx, db, ev); err != nil {
-			log.Printf("insert failed eventId=%s err=%v", ev.EventID, err)
+			slog.ErrorContext(ctx, "insert failed",
+				slog.String("event_id", ev.EventID),
+				slog.Any("error", err))
 			// DB blips are transient — requeue. PK-conflict is already a
 			// no-op via ON CONFLICT DO NOTHING.
 			return amqpx.OutcomeNackRequeue
@@ -83,17 +91,17 @@ func main() {
 	if err := amqpx.Consume(rootCtx, ch, amqpx.QueueEnrichedEvents, 10, "persister", handler); err != nil {
 		log.Fatalf("consume: %v", err)
 	}
-	log.Println("persister consuming enriched-events")
+	slog.Info("consuming", slog.String("queue", amqpx.QueueEnrichedEvents))
 
 	<-rootCtx.Done()
-	log.Println("shutdown: cancelling consumer, waiting for in-flight messages")
+	slog.Info("shutdown: cancelling consumer, waiting for in-flight messages")
 	_ = ch.Cancel("persister", false)
 	doneCh := make(chan struct{})
 	go func() { wg.Wait(); close(doneCh) }()
 	select {
 	case <-doneCh:
 	case <-time.After(8 * time.Second):
-		log.Println("shutdown: in-flight handlers exceeded 8s — exiting anyway")
+		slog.Warn("shutdown: in-flight handlers exceeded 8s — exiting anyway")
 	}
 }
 
@@ -109,7 +117,7 @@ func openDBWithRetry(url string, total time.Duration) (*sql.DB, error) {
 			return db, nil
 		}
 		lastErr = err
-		log.Printf("postgres not ready: %v — retrying", err)
+		slog.Warn("postgres not ready, retrying", slog.Any("error", err))
 		time.Sleep(2 * time.Second)
 	}
 	return nil, lastErr

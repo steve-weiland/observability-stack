@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/steveweiland/observability-stack/internal/amqpx"
 	"github.com/steveweiland/observability-stack/internal/event"
+	"github.com/steveweiland/observability-stack/internal/logsx"
 	"github.com/steveweiland/observability-stack/internal/otelinit"
 )
 
@@ -37,6 +39,8 @@ const serviceName = "enricher"
 func main() {
 	rootCtx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+
+	slog.SetDefault(logsx.Init(serviceName, "0.1.0"))
 
 	shutdownTrace, err := otelinit.Init(rootCtx, serviceName, "0.1.0")
 	if err != nil {
@@ -80,23 +84,31 @@ func main() {
 
 		var ev event.Event
 		if err := json.Unmarshal(d.Body, &ev); err != nil {
-			log.Printf("parse error messageId=%s err=%v", d.MessageId, err)
+			slog.ErrorContext(ctx, "parse error",
+				slog.String("message_id", d.MessageId),
+				slog.Any("error", err))
 			// Bad JSON is terminal — straight to drop (V2 PR 4 routes to DLQ).
 			return amqpx.OutcomeNackDrop
 		}
 		enr, err := callEnrichmentAPI(ctx, httpClient, enrichURL, ev.EventID)
 		if err != nil {
-			log.Printf("enrich call failed eventId=%s err=%v", ev.EventID, err)
+			slog.ErrorContext(ctx, "enrich call failed",
+				slog.String("event_id", ev.EventID),
+				slog.Any("error", err))
 			return transientOrTerminal(d)
 		}
 		ev.Enrichment = enr
 		body, err := json.Marshal(ev)
 		if err != nil {
-			log.Printf("marshal enriched failed eventId=%s err=%v", ev.EventID, err)
+			slog.ErrorContext(ctx, "marshal enriched failed",
+				slog.String("event_id", ev.EventID),
+				slog.Any("error", err))
 			return amqpx.OutcomeNackDrop
 		}
 		if err := amqpx.Publish(ctx, ch, amqpx.QueueEnrichedEvents, ev.EventID, body); err != nil {
-			log.Printf("publish enriched failed eventId=%s err=%v", ev.EventID, err)
+			slog.ErrorContext(ctx, "publish enriched failed",
+				slog.String("event_id", ev.EventID),
+				slog.Any("error", err))
 			return transientOrTerminal(d)
 		}
 		return amqpx.OutcomeAck
@@ -105,17 +117,17 @@ func main() {
 	if err := amqpx.Consume(rootCtx, ch, amqpx.QueueRawEvents, 10, "enricher", handler); err != nil {
 		log.Fatalf("consume: %v", err)
 	}
-	log.Println("enricher consuming raw-events")
+	slog.Info("consuming", slog.String("queue", amqpx.QueueRawEvents))
 
 	<-rootCtx.Done()
-	log.Println("shutdown: cancelling consumer, waiting for in-flight messages")
+	slog.Info("shutdown: cancelling consumer, waiting for in-flight messages")
 	_ = ch.Cancel("enricher", false)
 	doneCh := make(chan struct{})
 	go func() { wg.Wait(); close(doneCh) }()
 	select {
 	case <-doneCh:
 	case <-time.After(8 * time.Second):
-		log.Println("shutdown: in-flight handlers exceeded 8s — exiting anyway")
+		slog.Warn("shutdown: in-flight handlers exceeded 8s — exiting anyway")
 	}
 }
 
