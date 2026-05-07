@@ -103,6 +103,7 @@ done
 | http://localhost:9090/alerts | **Prometheus alerts page** — authoritative list of every rule, state (`inactive`/`pending`/`firing`), and how long. With no Alertmanager configured, this is the canonical "did anything fire?" view |
 | http://localhost:9090/targets | Prometheus scrape-target health — both `otel-collector:8889` and `rabbitmq:15692` should read `up` |
 | http://localhost:9090/graph | Ad-hoc PromQL — `slo:intake_error_ratio:5m`, `messaging_consume_dropped_total`, etc. |
+| http://localhost:3030/explore | **Loki Logs** *(V3 PR 8)* — pick datasource Loki → query like `{level="ERROR"}` or `{service_name="enricher"} \|= "trace_id-substring"`. Trace IDs are clickable: deep-link straight to Tempo. |
 | http://localhost:15672 | RabbitMQ management UI (guest/guest) — queue depths, consumers, flow-control state |
 | `psql -h localhost -p 6432 -U obs obs` | Postgres direct |
 
@@ -146,6 +147,7 @@ Three diagnostic checks → three plausible root causes → mitigation
 | OTel collector | `:4317` | OTLP/gRPC; Prom scrape `:8889` |
 | Tempo | `:3200` | HTTP query API |
 | Prometheus | `:9090` | |
+| Loki | `:3100` | *(V3 PR 8)* HTTP query API; Grafana datasource hits container DNS |
 | Grafana | `:3030` | container `:3000`; host `3000` was squatted |
 
 ## V1 → V2 chaos table

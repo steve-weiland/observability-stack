@@ -1,7 +1,7 @@
 # V1 compose. Brings up everything `make up` needs:
 # 4 Go services + RabbitMQ + Postgres + OTel collector + Tempo + Grafana.
 #
-# Host port matrix (Q14):
+# Host port matrix:
 #   intake-api      :8090    (container :8080 — 8080 squatted on this dev box)
 #   enrichment-api  :8081
 #   RabbitMQ AMQP   :5672    mgmt UI :15672    Prom :15692 (V2 PR 4)
@@ -10,6 +10,8 @@
 #   Tempo HTTP API  :3200
 #   Prometheus      :9090    (V2 PR 3)
 #   Grafana UI      :3030
+#   Loki HTTP       :3100    (V3 PR 8)
+#   Alloy           internal-only (V3 PR 8)
 services:
   rabbitmq:
     image: rabbitmq:3.13-management
@@ -46,6 +48,28 @@ services:
       - ./deploy/tempo.yaml:/etc/tempo.yaml:ro
     ports:
       - "3200:3200"
+
+  # V3 PR 8 — log aggregation
+  loki:
+    image: grafana/loki:3.7.1
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./deploy/loki.yaml:/etc/loki/loki.yaml:ro
+    ports:
+      - "3100:3100"
+
+  alloy:
+    image: grafana/alloy:v1.16.1
+    command:
+      - "run"
+      - "--server.http.listen-addr=0.0.0.0:12345"
+      - "--storage.path=/var/lib/alloy/data"
+      - "/etc/alloy/config.alloy"
+    volumes:
+      - ./deploy/alloy.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.151.0
@@ -86,6 +110,7 @@ services:
     depends_on:
       - tempo
       - prometheus
+      - loki
 
   intake-api:
     build:

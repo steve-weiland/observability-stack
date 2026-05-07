@@ -254,6 +254,17 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | `OBS‑162` | An alerting rule **MUST** fire on multi-window multi-burn-rate per the SRE workbook: page on (`burn_rate_1h > 14.4` AND `burn_rate_5m > 14.4`); ticket on (`burn_rate_6h > 6` AND `burn_rate_30m > 6`). |
 | `OBS‑163` | `RUNBOOK.md` **MUST** exist at the repo root and **MUST** cover the burn-rate page: what fired, what to check first (Grafana dashboard panels, in order), the 90%-of-cases root cause for V2 (a poison-message storm not yet routed to DLQ), and rollback steps. |
 
+### 3.17 V3 — Log aggregation (Loki + Alloy)
+
+| ID | Requirement |
+|----|-------------|
+| `OBS‑170` | The system **MUST** run a single-binary `grafana/loki` instance with the filesystem chunk store + tsdb index (Q26). Retention **SHOULD** be ≥7 days. |
+| `OBS‑171` | The system **MUST** run a `grafana/alloy` instance configured to discover Docker containers via the Docker API and ship their stdout to Loki (Q25). |
+| `OBS‑172` | Alloy's processing pipeline **MUST** parse JSON log lines emitted by `internal/logsx`, promote `level` and `service.name` to Loki labels, and forward `trace_id` + `span_id` as structured metadata (high-cardinality fields stay out of the index). Non-JSON lines from infrastructure containers **MUST** pass through ungated. |
+| `OBS‑173` | Grafana **MUST** be reprovisioned with a `loki` datasource (uid `loki`) and a derived field on `trace_id` linking to the Tempo datasource. |
+| `OBS‑174` | The Tempo datasource **MUST** include a `tracesToLogsV2` block targeting the Loki datasource, with `service.name` mapped to the `service_name` Loki label. Clicking a span in Tempo **MUST** open a Loki query for that trace's logs. |
+| `OBS‑175` | The RED dashboard **MUST** include a Loki Logs panel showing recent `ERROR` lines. |
+
 ---
 
 ## 4. Inputs / Outputs
