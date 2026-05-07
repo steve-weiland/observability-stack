@@ -1,8 +1,10 @@
-// Package otelinit bootstraps the OpenTelemetry tracer for each service.
+// Package otelinit bootstraps OpenTelemetry for each service.
 //
-// V1 deliberately registers ONLY trace exporting. Metrics and logs are out
-// of scope (OBS-74, OBS-75). Sampling is AlwaysOn (OBS-72). The OTLP/gRPC
-// endpoint comes from OTEL_EXPORTER_OTLP_ENDPOINT (OBS-70).
+// V2 (PR 3): both a TracerProvider and a MeterProvider are registered
+// against the global SDK; both export OTLP/gRPC to the collector
+// (OBS-70 / OBS-120). The collector then fans traces to Tempo and
+// metrics to a Prometheus exporter on :8889 (OBS-123) which Prometheus
+// scrapes (OBS-124). Logs remain stdout-only until §3.14 (PR 5).
 package otelinit
 
 import (
@@ -12,8 +14,10 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
@@ -21,8 +25,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-// Init wires the global TracerProvider for the calling service.
-// Returns a shutdown that flushes pending spans (OBS-80).
+// Init wires the global TracerProvider and MeterProvider for the calling
+// service. Returns a single shutdown that flushes both (OBS-80).
 func Init(ctx context.Context, serviceName, version string) (func(context.Context) error, error) {
 	endpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
 	if endpoint == "" {
@@ -36,11 +40,6 @@ func Init(ctx context.Context, serviceName, version string) (func(context.Contex
 		return nil, fmt.Errorf("grpc dial collector: %w", err)
 	}
 
-	exporter, err := otlptracegrpc.New(ctx, otlptracegrpc.WithGRPCConn(conn))
-	if err != nil {
-		return nil, fmt.Errorf("create otlp trace exporter: %w", err)
-	}
-
 	res, err := resource.New(ctx,
 		resource.WithAttributes(
 			semconv.ServiceName(serviceName),
@@ -52,12 +51,29 @@ func Init(ctx context.Context, serviceName, version string) (func(context.Contex
 		return nil, fmt.Errorf("build resource: %w", err)
 	}
 
+	traceExp, err := otlptracegrpc.New(ctx, otlptracegrpc.WithGRPCConn(conn))
+	if err != nil {
+		return nil, fmt.Errorf("otlp trace exporter: %w", err)
+	}
 	tp := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(exporter, sdktrace.WithMaxExportBatchSize(64)),
+		sdktrace.WithBatcher(traceExp, sdktrace.WithMaxExportBatchSize(64)),
 		sdktrace.WithResource(res),
 		sdktrace.WithSampler(sdktrace.AlwaysSample()),
 	)
 	otel.SetTracerProvider(tp)
+
+	metricExp, err := otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithGRPCConn(conn))
+	if err != nil {
+		return nil, fmt.Errorf("otlp metric exporter: %w", err)
+	}
+	mp := sdkmetric.NewMeterProvider(
+		sdkmetric.WithResource(res),
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExp,
+			sdkmetric.WithInterval(15*time.Second),
+		)),
+	)
+	otel.SetMeterProvider(mp)
+
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{},
 		propagation.Baggage{},
@@ -66,6 +82,13 @@ func Init(ctx context.Context, serviceName, version string) (func(context.Contex
 	return func(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		return tp.Shutdown(shutdownCtx)
+		// Shut both providers; report the first error but keep going so
+		// neither leaks an exporter goroutine.
+		mErr := mp.Shutdown(shutdownCtx)
+		tErr := tp.Shutdown(shutdownCtx)
+		if tErr != nil {
+			return tErr
+		}
+		return mErr
 	}, nil
 }

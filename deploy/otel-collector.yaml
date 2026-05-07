@@ -1,7 +1,11 @@
-# V1 OpenTelemetry Collector config.
+# V2 OpenTelemetry Collector config (PR 3).
 #
-# Pipeline shape: OTLP/gRPC in → batch → OTLP out to Tempo.
-# No metrics or logs pipelines (V2). No tail sampling (V2).
+# Two pipelines:
+#   traces:  OTLP/gRPC → batch → OTLP/gRPC to Tempo
+#   metrics: OTLP/gRPC → batch → Prometheus exporter on :8889 (Prom scrapes)
+#
+# Tail sampling lands in PR 6; SLO+burn-rate alert rules live in
+# Prometheus, not here.
 receivers:
   otlp:
     protocols:
@@ -18,6 +22,12 @@ exporters:
     endpoint: tempo:4317
     tls:
       insecure: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # Surface OTel resource attributes (service.name, etc.) as Prom labels
+    # so the dashboard can group by service.
+    resource_to_telemetry_conversion:
+      enabled: true
   debug:
     verbosity: basic
 
@@ -27,6 +37,10 @@ service:
       receivers: [otlp]
       processors: [batch]
       exporters: [otlp_grpc/tempo, debug]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [prometheus]
   telemetry:
     logs:
       level: info

@@ -60,27 +60,24 @@ func main() {
 
 	var wg sync.WaitGroup
 
-	handler := func(parent context.Context, d amqp.Delivery) {
+	handler := func(parent context.Context, d amqp.Delivery) amqpx.Outcome {
 		wg.Add(1)
 		defer wg.Done()
-		// `parent` carries the extracted trace context from d.Headers
-		// (V2 / OBS-101). pgstore.InsertEvent emits a db.exec child span
-		// via otelsql (V2 / OBS-110/112).
 		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 		defer cancel()
 
 		var ev event.Event
 		if err := json.Unmarshal(d.Body, &ev); err != nil {
 			log.Printf("parse error messageId=%s err=%v", d.MessageId, err)
-			_ = d.Nack(false, !d.Redelivered)
-			return
+			return amqpx.OutcomeNackDrop
 		}
 		if err := pgstore.InsertEvent(ctx, db, ev); err != nil {
 			log.Printf("insert failed eventId=%s err=%v", ev.EventID, err)
-			_ = d.Nack(false, true) // requeue — DB blip should retry (OBS-65)
-			return
+			// DB blips are transient — requeue. PK-conflict is already a
+			// no-op via ON CONFLICT DO NOTHING.
+			return amqpx.OutcomeNackRequeue
 		}
-		_ = d.Ack(false)
+		return amqpx.OutcomeAck
 	}
 
 	if err := amqpx.Consume(rootCtx, ch, amqpx.QueueEnrichedEvents, 10, "persister", handler); err != nil {

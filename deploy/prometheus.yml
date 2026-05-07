@@ -1,0 +1,10 @@
+# V2 Prometheus config (PR 3).
+# Single scrape target: the OTel collector's Prometheus exporter on :8889.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8889"]
