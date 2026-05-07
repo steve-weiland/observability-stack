@@ -116,6 +116,37 @@
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}},
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24}
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Error budget burned (28d) — POST /events",
+      "description": "V2 PR 7 / OBS-161. SLO: 99% of POST /events return 2xx in ≤500ms over 28d. Stat shows % of the 1% error budget consumed; thresholds at 50% and 100%.",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "slo:intake_budget_burn_pct:28d * 100",
+          "legendFormat": "burned"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"value": null, "color": "green"},
+              {"value": 50, "color": "yellow"},
+              {"value": 100, "color": "red"}
+            ]
+          }
+        }
+      },
+      "options": {"colorMode": "background", "graphMode": "area", "textMode": "auto"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 32}
     }
   ],
   "refresh": "10s",

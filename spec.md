@@ -2,7 +2,7 @@
 
 | Field   | Value         |
 |---------|---------------|
-| Version | 0.4 (V2 draft) |
+| Version | 0.5 (V2 complete) |
 | Author  | Steve Weiland |
 | Date    | 2026-05-05    |
 | Status  | Draft         |
@@ -414,3 +414,4 @@ study plan calls for:
 | 0.2     | 2026-05-05 | Steve Weiland | Closed Q13 (trace explorer only, no V1 dashboards), Q14 (Grafana on host port `3030`; full port matrix locked), Q15 (seed at 1 req/s steady). §8 now empty. |
 | 0.3     | 2026-05-05 | Steve Weiland | Reconciled `OBS-26`/44/45/64 with the implementation: producer + consumer spans **do** exist in V1 (otherwise the persister is invisible and the F1 evidence is asymmetric). The deliberate omission is purely traceparent inject/extract on AMQP. F1 row in §6 rewritten to describe the three concrete trees. |
 | 0.4     | 2026-05-05 | Steve Weiland | V2 draft. Added §3.10–3.16 (AMQP propagation, otelsql, metrics pipeline, DLQ, structured logs with trace correlation, tail sampling, SLO + burn-rate alert). Inverted §6 chaos table to V1→V2 form with PR mapping. §5 rewritten — V2 closes most V1 deferrals, only exemplars/USE/Loki/TS/scaling/auth remain out of scope. Resolved Q16–Q24. |
+| 0.5     | 2026-05-07 | Steve Weiland | V2 implementation complete. All 7 V2 PRs merged: PR 1 (F1 / AMQP propagation), PR 2 (F3 / otelsql), PR 3 (F4 / metrics + dashboard), PR 4 (F5 / DLQs), PR 5 (structured logs), PR 6 (tail sampling), PR 7 (SLO recording rules + burn-rate alerts + RUNBOOK.md). All chaos artifacts inverted; all `OBS-1xx` requirements satisfied. |
