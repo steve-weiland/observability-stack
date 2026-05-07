@@ -1,176 +1,258 @@
 # Observability Stack — Event-Driven Pipeline
 
-A four-service Go event pipeline built **deliberately under-instrumented**
-so V2's observability work has concrete pain to point at. V1 ships traces
-from the two HTTP services only; every AMQP boundary breaks the trace
-tree, the database driver is uninstrumented, and there are no metrics
-or dashboards. V2 will close all five gaps.
+A four-service Go event pipeline (HTTP intake → RabbitMQ → enrichment
+consumer → RabbitMQ → persister → Postgres) instrumented with
+**OpenTelemetry traces + metrics + structured logs**, fronted by a
+Grafana dashboard with **RED panels, an SLO error-budget stat, and a
+firing-alerts banner**, and backed by a multi-window multi-burn-rate
+Prometheus alert rule and a runbook.
+
+The portfolio asset is the V1 → V2 diff: V1 was deliberately
+under-instrumented so V2 had concrete pain to point at. Every V1
+chaos test now inverts. The history of that inversion is in the git
+log as 7 PR-shaped commits.
 
 | | |
 |--|--|
-| **Spec** | [`spec.md`](./spec.md) — RFC-2119 V1 requirements; `MUST NOT` clauses pin the deliberate gaps |
-| **Status** | `v1.0.0` (in development). V1 = pipeline runs end-to-end, F1–F5 chaos artifacts reproducible. |
-| **Stack** | Go 1.24 · RabbitMQ 3.13 · Postgres 16 · OpenTelemetry SDK + Collector 0.151 · Tempo 2.10 · Grafana 13.0 · `docker compose` |
+| **Spec** | [`spec.md`](./spec.md) — RFC-2119 V1 + V2 requirements |
+| **Runbook** | [`RUNBOOK.md`](./RUNBOOK.md) — burn-rate page + ticket |
+| **Status** | `v2.0.0`. F1–F5 chaos artifacts inverted. SLO defined, alerts wired, dashboard provisioned. |
+| **Stack** | Go 1.25 · RabbitMQ 3.13 · Postgres 16 · OpenTelemetry SDK + Collector 0.151 · Tempo 2.10 · Prometheus 3.11 · Grafana 13.0 · `docker compose` |
 
 ---
 
-## V1 in 30 seconds
+## V2 in 30 seconds
 
 ```
-                            ┌──── otelhttp span ────┐
-   POST /events             │                        │
-   ─────────────▶ intake-api ── raw-events ──▶ enricher ──▶ enrichment-api
-                              (no traceparent)         │      (HTTP)
-                                                       │
-                                                       └── enriched-events ──▶ persister ──▶ Postgres
-                                                                  (no traceparent)             (no otelsql)
-
-   service-emitted spans:    ✓             ✗ (root)    ✓             ✗ (root)    ✗
+                                                       ┌────────────────────┐
+   POST /events                                        │ otel collector     │
+   ─────────────▶ intake-api ──┐                       │  traces  pipeline: │
+                               │                       │   tail_sampling →  │
+                          [raw-events]  ──▶ enricher ──┼─▶ Tempo            │
+                                                       │  metrics pipeline: │
+                          [enriched-events] ──▶ persister ─▶ Postgres       │
+                                                       │   prometheus exp.  │
+                                                       │     :8889          │
+   *.dlq: poison messages preserved                    └────────┬───────────┘
+                                                                ▼
+                                                     ┌──────────────────────┐
+                                                     │ Prometheus :9090     │
+                                                     │  rules.yml: SLO +    │
+                                                     │  burn-rate alerts    │
+                                                     └────────┬─────────────┘
+                                                              ▼
+                                                       Grafana :3030
+                                                       (RED + budget +
+                                                       firing-alerts banner)
 ```
 
-- Both **HTTP** boundaries propagate context normally (intake's POST
-  server span and the enricher's outbound HTTP call → enrichment-api's
-  server span).
-- Both **AMQP** boundaries emit producer + consumer spans, but **no
-  traceparent flows through**. Every consumer span is therefore a fresh
-  root.
-- The persister's `INSERT` is invisible — no `otelsql` wrapper around
-  the `pgx` driver, so the persister's tree is just one root consumer
-  span (F3).
-
-You should see **three orphaned trees** per logical event in Tempo:
-
-| Tree | Spans | Why orphaned |
-|---|---|---|
-| 1. intake-api | `POST /events` server → `amqp.publish raw-events` producer | Producer span has nowhere to send the trace context |
-| 2. enricher → enrichment-api | `amqp.consume raw-events` consumer → `HTTP GET enrich/...` client → enrichment-api server → `amqp.publish enriched-events` producer | Consumer span has no extracted parent (F1); HTTP propagation works inside the tree |
-| 3. persister | `amqp.consume enriched-events` consumer | No INSERT child (F3); no extracted parent (F1) |
-
-That fragmented trace tree is V1's portfolio artifact. V2's PR will
-add ~30 lines (AMQP header inject + extract on each side, plus
-`otelsql.Open`) and the same chaos script will produce a single
-connected tree.
+- **Trace propagation** — every span across HTTP and AMQP is one
+  connected tree per request. `traceparent` rides on AMQP headers via
+  a tiny `AmqpHeaderCarrier` adapter; `otelsql` adds the INSERT child
+  span. Tempo can render the entire pipeline as one trace.
+- **Metrics** — `otelhttp` middleware emits HTTP RED histograms;
+  `amqpx.Consume` emits a `messaging.consume.duration` histogram tagged
+  by `outcome` (`ack` / `nack_requeue` / `nack_drop`) and increments
+  `messaging.consume.dropped` on terminal nacks. Pushed via OTLP/gRPC
+  to the collector, exposed to Prometheus on `:8889`.
+- **DLQs** — `raw-events.dlq` and `enriched-events.dlq`. RabbitMQ
+  routes any `Nack(requeue=false)` to the matching DLQ via
+  `x-dead-letter-*` queue args. The DLQ depth panel reads RabbitMQ's
+  built-in `rabbitmq_prometheus` plugin on `:15692/metrics/per-object`.
+- **Tail sampling** — collector keeps all error traces + all traces
+  >500 ms + 5% of everything else. Services keep head-sampling at
+  `AlwaysOn`; the collector decides what reaches Tempo.
+- **Structured logs** — `log/slog` JSON to stdout. Each record carries
+  `service.name`, `service.version`, and (when emitted with a span
+  context) `trace_id` + `span_id`. Same trace ID Tempo holds; same
+  trace ID is searchable in the JSON via `jq`.
+- **SLO + alerts** — 99% of `POST /events` return 2xx within 500 ms
+  over a rolling 28-day window. Multi-window multi-burn-rate alerts
+  per the SRE workbook (page on `1h × 14.4` AND `5m × 14.4`; ticket
+  on `6h × 6` AND `30m × 6`). [`RUNBOOK.md`](./RUNBOOK.md) covers what
+  to do when the page fires.
 
 ## Run it
 
 ```bash
-make up          # docker compose up -d --build (9 services)
-make seed        # POST 30 events at 1 req/s (Q15)
-open http://localhost:3030/explore   # Grafana → Explore → Tempo → Search (or TraceQL)
+make up          # docker compose up -d --build (10 services)
+make seed        # POST 30 events at 1 req/s
+make poison      # F5: route 1 bad message to raw-events.dlq
+make lossy       # F4: 10 nack-drops on enriched-events
 make psql-count  # SELECT count(*) FROM events
 make down        # tear it all down
 ```
 
-> **In Grafana use Explore → Tempo → Search (or TraceQL), NOT Drilldown.**
-> Drilldown queries Tempo's metrics-generator (`rate() by(...)`) which
-> needs a Prometheus remote-write target — out of scope in V1, that's
-> the F4 bug. To filter by service in TraceQL:
-> `{ resource.service.name = "intake-api" }`. The Service-Name dropdown
-> in Search may stay empty for the first ~minute until Tempo's
-> tag-discovery catches up — skip the filter, all traces show anyway.
+Generate live traffic in a loop while you watch the dashboard:
 
-Host port matrix:
+```bash
+while true; do
+  curl -fsS -X POST -H 'Content-Type: application/json' \
+    -d '{"source":"loop","payload":{"t":'"$(date +%s)"'}}' \
+    http://localhost:8090/events > /dev/null
+  sleep 1
+done
+```
 
-| Service | Port |
+## Where to look
+
+| URL | What's there |
 |---|---|
-| intake-api | `:8090` (container `:8080`) |
-| enrichment-api | `:8081` |
-| RabbitMQ AMQP | `:5672` (mgmt UI `:15672`) |
-| Postgres | `:6432` (container `:5432`) |
-| OTel collector OTLP/gRPC | `:4317` |
-| OTel collector Prometheus exporter | `:8889` *(V2 PR 3)* |
-| Tempo HTTP API | `:3200` |
-| Prometheus | `:9090` *(V2 PR 3)* |
-| Grafana | `:3030` |
+| http://localhost:3030/d/obs-red | **Grafana dashboard** — firing-alerts banner (top), RED panels per service, consume duration + drops by queue, DLQ depth, source queue depth, error-budget burned (28d) |
+| http://localhost:3030/explore | **Tempo Search** — pick datasource Tempo → Search tab → Service Name dropdown → click any trace. **Use Search/TraceQL, not Drilldown** (Drilldown needs Tempo's metrics-generator, which V2 deliberately doesn't enable). TraceQL filter: `{ resource.service.name = "intake-api" }` |
+| http://localhost:9090/alerts | **Prometheus alerts page** — authoritative list of every rule, state (`inactive`/`pending`/`firing`), and how long. With no Alertmanager configured, this is the canonical "did anything fire?" view |
+| http://localhost:9090/targets | Prometheus scrape-target health — both `otel-collector:8889` and `rabbitmq:15692` should read `up` |
+| http://localhost:9090/graph | Ad-hoc PromQL — `slo:intake_error_ratio:5m`, `messaging_consume_dropped_total`, etc. |
+| http://localhost:15672 | RabbitMQ management UI (guest/guest) — queue depths, consumers, flow-control state |
+| `psql -h localhost -p 6432 -U obs obs` | Postgres direct |
 
-## V1 chaos scripts
+### Watching the trace tree
 
-Each maps to one row in `spec.md` §6 and one V2 fix.
+After `make seed`:
 
-| # | Script | V1 outcome | V2 fix |
+1. Grafana → Explore → Tempo → Search.
+2. Service Name = `intake-api` → Run query (the dropdown takes ~1 min
+   after first traffic to populate Tempo's tag index — skip the filter
+   and run with no service if it's empty).
+3. Click any returned trace.
+4. You should see ~9 spans across all 4 services, including a
+   `sql.conn.exec` child of the persister's consumer span.
+
+If tail sampling has dropped your specific request (~95% of normal
+ones don't reach Tempo by design), send a slow one to force a keep:
+
+```bash
+LATENCY_MS=600 docker compose up -d --build enrichment-api
+make seed
+# restore
+docker compose up -d --build enrichment-api
+```
+
+### When something fires
+
+If the firing-alerts banner is non-zero or you see Prometheus
+`/alerts` showing red, jump straight to [`RUNBOOK.md`](./RUNBOOK.md).
+Three diagnostic checks → three plausible root causes → mitigation
++ rollback steps.
+
+## Host port matrix
+
+| Service | Port | Notes |
+|---|---|---|
+| `intake-api` | `:8090` | container `:8080`; host `8080` was squatted |
+| `enrichment-api` | `:8081` | |
+| RabbitMQ AMQP | `:5672` | mgmt UI `:15672`, Prom plugin `:15692` |
+| Postgres | `:6432` | container `:5432`; host `5432` was squatted |
+| OTel collector | `:4317` | OTLP/gRPC; Prom scrape `:8889` |
+| Tempo | `:3200` | HTTP query API |
+| Prometheus | `:9090` | |
+| Grafana | `:3030` | container `:3000`; host `3000` was squatted |
+
+## V1 → V2 chaos table
+
+The chaos scripts under `chaos/` are the regression suite. **A V2 PR
+was "done" when its row's V2 outcome held AND no prior PR's row
+regressed.**
+
+| # | V1 (deliberate bug) | V2 fix | How to verify today |
 |---|---|---|---|
-| F1 | `make seed` then trace search | One POST → 3 unconnected traces in Tempo | AMQP header inject/extract on both queue boundaries |
-| F2 | `LATENCY_MS=200 make rebuild && make seed` | Slow hop only findable by ad-hoc log timing | Service graph + per-span duration once F1 is fixed |
-| F3 | trace view of a persister "received" span | Span ends at "received message" — `INSERT` invisible | `otelsql.Open` instead of `sql.Open` in `internal/pgstore` |
-| F4 | `make lossy` | 50 POSTs, ~40 rows in `events`, no metric reports the drop | Prometheus scrape + `events_dropped_total` counter + Grafana panel |
-| F5 | `make poison` | Bad-JSON message vanishes silently, no DLQ | Per-queue DLQ + dashboard panel |
+| F1 | Trace tree fragments at every queue boundary — 3 orphaned trees per request | `traceparent` inject/extract on AMQP via `AmqpHeaderCarrier` (PR 1) | `make seed` → Tempo Search → any trace → 4 services in one tree |
+| F2 | Latency spike unfindable | Falls out of F1 + F3 — per-hop durations visible in the connected trace | `LATENCY_MS=600 make rebuild`; trace shows the 600 ms span on `enrichment-api` |
+| F3 | INSERT invisible inside the persister consumer span | `otelsql.Open("pgx", …)` (PR 2) | Trace contains `sql.conn.exec` CLIENT span as a child of `amqp.consume enriched-events` |
+| F4 | Drop rate unanswerable from any panel | OTel metrics SDK + collector Prom exporter + RED dashboard (PR 3) | `make lossy`; "Messaging consume drops/sec" panel spikes within 1 scrape |
+| F5 | Poison message vanishes | Per-source DLQs via `x-dead-letter-*` (PR 4) + DLQ-depth panel | `make poison`; "DLQ depth" panel shows `raw-events.dlq=1` |
+| — | (new) Logs not searchable by trace | `log/slog` JSON + `traceContextHandler` injecting `trace_id`/`span_id` (PR 5) | `docker compose logs persister \| jq 'select(.trace_id)'` |
+| — | (new) Trace volume unbounded | `tail_sampling` keeps errors + slow + 5% (PR 6) | After a 20-event burst, Tempo holds ~1 trace; error/slow paths always preserved |
+| — | (new) No SLO | 99%/500ms/28d + multi-window multi-burn-rate alerts + RUNBOOK (PR 7) | `slo:intake_budget_burn_pct:28d` recorded; firing-alerts banner reads `ALERTS{alertstate="firing"}` |
+
+The diff between `git tag v1.0.0` and `git tag v2.0.0` is the
+portfolio artifact.
 
 ## Project layout
 
 ```
 observability-stack/
-├── spec.md, README.md, Makefile, docker-compose.yml, Dockerfile
-├── go.mod / go.sum                 single Go module, four cmd/ binaries
+├── spec.md, RUNBOOK.md, README.md, Makefile, docker-compose.yml, Dockerfile
+├── go.mod / go.sum
 ├── cmd/
-│   ├── intake-api/                 HTTP producer — POST /events → raw-events queue
+│   ├── intake-api/                 HTTP producer
 │   ├── enrichment-api/             HTTP enrichment service (LATENCY_MS knob for F2)
-│   ├── enricher/                   raw-events consumer → HTTP → enriched-events publisher
-│   └── persister/                  enriched-events consumer → Postgres INSERT
+│   ├── enricher/                   raw-events → HTTP → enriched-events
+│   └── persister/                  enriched-events → Postgres INSERT
 ├── internal/
 │   ├── event/                      shared Event + Enrichment structs
-│   ├── otelinit/                   OTel SDK bootstrap (resource, OTLP/gRPC, AlwaysOn sampler)
-│   ├── amqpx/                      AMQP wrapper — Connect/Declare/Publish/Consume
-│   │                               (NO traceparent code — that's the V1 bug)
-│   └── pgstore/                    sql.Open("pgx", …) + InsertEvent
-│                                   (NO otelsql wrapper — that's the V1 bug)
+│   ├── otelinit/                   OTel SDK bootstrap — TracerProvider + MeterProvider over OTLP/gRPC
+│   ├── logsx/                      slog JSON handler that injects trace_id/span_id from span context
+│   ├── amqpx/                      AMQP wrapper — Connect/Declare (with DLX args)/Publish (Inject)/Consume (Extract + outcome metrics)
+│   └── pgstore/                    otelsql.Open for "pgx" + InsertEvent
 ├── deploy/
-│   ├── otel-collector.yaml         OTLP→batch→OTLP/Tempo
+│   ├── otel-collector.yaml         OTLP→tail_sampling+batch→Tempo; OTLP→batch→Prometheus exporter on :8889
 │   ├── tempo.yaml                  single-binary, local disk
-│   └── grafana/provisioning/       Tempo datasource (no dashboards in V1, by design — Q13)
-├── migrations/001_events.sql       events(event_id PK, source, payload, enrichment, received_at, persisted_at)
+│   ├── prometheus.yml              scrape collector :8889 + rabbitmq :15692; rule_files
+│   ├── prometheus-rules.yml        SLO recording rules + multi-window multi-burn-rate alerts
+│   └── grafana/provisioning/
+│       ├── datasources/            Tempo + Prometheus
+│       └── dashboards/             dashboard.yaml + red.json (9 panels)
+├── migrations/001_events.sql
 └── chaos/
-    ├── seed.sh                     Q15: 30 events at 1 req/s
-    ├── lossy.sh                    F4 chaos
-    └── poison.sh                   F5 chaos
+    ├── seed.sh                     30 events at 1 req/s
+    ├── lossy.sh                    F4 — 10 malformed bodies on enriched-events
+    └── poison.sh                   F5 — 1 malformed body on raw-events
 ```
 
-## Why these decisions (V1)
+## Why these decisions
 
-**RabbitMQ over Kafka (Q1).** Single docker image, mgmt UI gives
+**RabbitMQ over Kafka.** Single docker image, mgmt UI gives
 queue-depth eyeballing for free, AMQP propagation is mechanically
-identical to Kafka headers. Kafka would reuse Build 3 muscle memory
-but pulls in KRaft setup; the propagation lesson is the same either
+identical to Kafka headers. The propagation lesson is the same either
 way.
 
-**Tempo over Jaeger (Q3).** Single docker image, native Grafana
-datasource, OTLP-in. Jaeger is fine but adds a second UI for the
-reader to navigate.
+**Tempo over Jaeger.** Single docker image, native Grafana
+datasource, OTLP-in. Jaeger adds a second UI with no new lesson.
 
-**`database/sql` + `pgx/stdlib`, not native `pgx` (Q6).** `otelsql` is
-the V2 fix for §6 F3; it wraps a `database/sql` driver. Using native
-`pgx` would force `otelpgx` instead — equivalent but two-tracks.
+**`database/sql` + `pgx/stdlib` + `otelsql`, not native `pgx`.**
+`otelsql` wraps a `database/sql` driver — replacing `sql.Open` with
+`otelsql.Open` is the entire F3 fix in one line.
 
-**Hardcoded omission, not a feature flag (Q9).** No `traceparent`
-inject/extract code exists at all. A flag would muddy the V1→V2 diff;
-the goal is for V2's PR to **add** propagation code, not flip a
-toggle.
+**Hardcoded omission, not feature flags.** The V1 commits don't
+contain dormant inject/extract code behind a flag. The V2 PRs *add*
+the code; the diff is what you read for the portfolio story.
 
-**No dashboards, only the trace explorer (Q13).** Pre-built panels
-belong to V2's RED/SLO surface. The absence of dashboards reinforces
-F4's "unanswerable from the dashboard" point.
+**No dashboards in V1, full dashboard in V2.** Reinforces F4's
+"unanswerable from the dashboard" point. The V2 dashboard isn't a
+retrofit — it was added precisely when the metrics underneath existed.
 
-**All Go in V1 (Q4).** TypeScript lands in V2 stretch — port one
-service to TS to demonstrate cross-stack trace continuity, or build a
-tiny TS frontend that issues traced requests.
+**Structured logs in stdout, not Loki.** Trace correlation works
+without Loki: copy the `trace_id` from a JSON log line into Tempo and
+the trace renders. Loki would let Grafana render the logs itself,
+but that's a Grafana-stack-specific aggregation layer; OBS-140-143
+explicitly stops at correlation, not aggregation.
 
-## What's next (V2)
+**Alertmanager deliberately not configured.** Spec OBS-162 mandates
+the alert *rules*, OBS-163 mandates the *runbook*. Routing
+(Slack/email/pager) is a deployment concern, intentionally V3-onward.
+For V2, the firing-alerts banner + Prometheus `/alerts` page are the
+canonical surfaces.
 
-Same four services, +1 PR per failure mode:
+## What's next (V3 candidates)
 
-1. AMQP header inject/extract in `internal/amqpx` → F1 trace tree connects
-2. `otelsql.Open` in `internal/pgstore` → F3 INSERT spans appear
-3. Prometheus exporter on the collector + RED metrics in services + a
-   dashboard panel + an SLO definition → F4 drop rate becomes visible
-4. DLQ on both queues + dashboard panel → F5 poison messages no longer vanish
-5. Structured JSON logs with `trace_id`/`span_id` → tail correlation
-6. Tail sampling in the collector → bounded volume under load
-
-The chaos scripts in this repo are the regression suite. Each V2 PR
-should leave the V1 script *no longer reproducing* its symptom.
+- **Alertmanager** with at least one notification channel (Slack
+  webhook is one container + 10 lines of config).
+- **Loki + Promtail** for log aggregation; wire Tempo's
+  "Trace to logs" so a trace span deep-links to its log lines.
+- **Exemplars** — bind a metric histogram bucket sample to a trace ID
+  so the p95 panel can deep-link to a representative slow trace.
+- **USE metrics** — Utilisation / Saturation / Errors on the broker,
+  Postgres, and the host. Complements V2's RED.
+- **TypeScript service** — port one Go service to TS (or add a tiny
+  TS frontend) to demonstrate cross-stack trace continuity.
+- **Horizontal scaling** — two `enricher` instances; verify
+  consumer-group fairness and the dashboard's per-instance RED.
 
 ## Reading
 
-- Google SRE book chapters 4–6 (SLOs, error budgets)
-- OpenTelemetry spec overview — `https://opentelemetry.io/docs/specs/otel/`
+- Google SRE book ch. 4–6 (SLOs, error budgets) — `https://sre.google/books/`
+- SRE workbook ch. 5 (multi-window multi-burn-rate alerts) — `https://sre.google/workbook/alerting-on-slos/`
+- OpenTelemetry spec — `https://opentelemetry.io/docs/specs/otel/`
 - W3C Trace Context — `https://www.w3.org/TR/trace-context/`
-- Kleppmann, *DDIA* — chapter 11 (stream processing)
+- Kleppmann, *DDIA* ch. 11 (stream processing)
