@@ -57,8 +57,6 @@ V2 PR order (one PR each):
 | OTLP | OpenTelemetry Protocol — the wire format SDKs use to ship telemetry to the collector (gRPC or HTTP). |
 | OTel collector | A standalone process that receives OTLP, applies optional processing (batch, filter, sample), and exports to backends (Tempo, Prometheus, etc.). |
 | Tempo | Grafana's trace store; the V1/V2 trace backend behind the collector's `otlp` exporter. |
-| RED metrics | Rate, Errors, Duration — the three per-endpoint metrics that drive request-path SLOs. *(V2 only.)* |
-| SLO / error budget | Service-level objective (e.g., 99% of `POST /events` < 500 ms over 28 days) and the budget for violation. *(V2 only.)* |
 | Event | A JSON document accepted at `POST /events` that travels through the pipeline and is ultimately persisted to Postgres. |
 | Enrichment | A second HTTP call (`enricher` → `enrichment-api`) that augments the event before persistence. Used here purely as a tracing waypoint; the enrichment payload is canned. |
 | AMQP carrier | *(V2)* A small adapter that exposes `amqp.Table` (the message-properties Headers map) as an OTel `propagation.TextMapCarrier`. Lets the standard W3C propagator inject/extract `traceparent` against AMQP messages. |
