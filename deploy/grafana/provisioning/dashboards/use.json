@@ -53,7 +53,7 @@
       "description": "Errors-imminent: when these dip toward 0 the broker enters flow-control and producers stall.",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
-        {"refId": "A", "expr": "rabbitmq_disk_free_bytes",          "legendFormat": "disk free"},
+        {"refId": "A", "expr": "rabbitmq_disk_space_available_bytes", "legendFormat": "disk available"},
         {"refId": "B", "expr": "rabbitmq_resident_memory_limit_bytes - rabbitmq_process_resident_memory_bytes", "legendFormat": "memory headroom"}
       ],
       "fieldConfig": {"defaults": {"unit": "decbytes", "min": 0}},
@@ -74,7 +74,7 @@
       "description": "Utilisation: connections currently held against each database. From OTel postgresqlreceiver.",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
-        {"refId": "A", "expr": "postgresql_backends", "legendFormat": "{{database}}"}
+        {"refId": "A", "expr": "postgresql_backends", "legendFormat": "{{postgresql_database_name}}"}
       ],
       "fieldConfig": {"defaults": {"unit": "short", "min": 0}},
       "gridPos": {"h": 7, "w": 8, "x": 0, "y": 9}
@@ -86,7 +86,7 @@
       "description": "Saturation proxy: blocks read from disk per second. A spike means the working set has outgrown the buffer cache.",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
-        {"refId": "A", "expr": "sum by (database) (rate(postgresql_blocks_read_total[5m]))", "legendFormat": "{{database}}"}
+        {"refId": "A", "expr": "sum by (postgresql_database_name) (rate(postgresql_blocks_read_total[5m]))", "legendFormat": "{{postgresql_database_name}}"}
       ],
       "fieldConfig": {"defaults": {"unit": "ops", "min": 0}},
       "gridPos": {"h": 7, "w": 8, "x": 8, "y": 9}
@@ -94,12 +94,11 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "E — rollbacks + deadlocks/sec",
-      "description": "Errors: transactions that didn't commit + lock cycles broken by Postgres. Both are zero on a healthy demo workload.",
+      "title": "E — rollbacks/sec",
+      "description": "Errors: transactions that didn't commit. Zero on a healthy demo workload. (Deadlocks are a separate metric; the OTel postgresqlreceiver doesn't emit it by default in 0.151, so it's omitted here.)",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
-        {"refId": "A", "expr": "sum by (database) (rate(postgresql_rollbacks_total[5m]))",  "legendFormat": "rollbacks {{database}}"},
-        {"refId": "B", "expr": "sum by (database) (rate(postgresql_deadlocks_total[5m]))", "legendFormat": "deadlocks {{database}}"}
+        {"refId": "A", "expr": "sum by (postgresql_database_name) (rate(postgresql_rollbacks_total[5m]))",  "legendFormat": "rollbacks {{postgresql_database_name}}"}
       ],
       "fieldConfig": {"defaults": {"unit": "ops", "min": 0}},
       "gridPos": {"h": 7, "w": 8, "x": 16, "y": 9}
@@ -116,10 +115,10 @@
       "id": 10,
       "type": "timeseries",
       "title": "U — CPU utilisation by mode",
-      "description": "Utilisation. Reads /hostfs/proc inside the collector container — that's the Linux VM Docker Desktop runs, not the macOS host. Useful relative trends only.",
+      "description": "Utilisation, computed from rate(system_cpu_time_seconds_total) since the OTel receiver emits cumulative CPU-time, not a pre-computed utilisation gauge. Reads /hostfs/proc — the Linux VM Docker Desktop runs, not the macOS host. Useful relative trends only.",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
-        {"refId": "A", "expr": "avg by (state) (system_cpu_utilization)", "legendFormat": "{{state}}"}
+        {"refId": "A", "expr": "avg by (state) (rate(system_cpu_time_seconds_total[1m]))", "legendFormat": "{{state}}"}
       ],
       "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0, "max": 1}},
       "gridPos": {"h": 7, "w": 8, "x": 0, "y": 17}
@@ -145,7 +144,7 @@
       "description": "Errors-imminent (memory pressure proxy). When 'used' climbs and 'cached' stays flat, the working set is real; if cached collapses you've got pressure.",
       "datasource": {"type": "prometheus", "uid": "prometheus"},
       "targets": [
-        {"refId": "A", "expr": "sum by (state) (system_memory_usage)", "legendFormat": "{{state}}"}
+        {"refId": "A", "expr": "sum by (state) (system_memory_usage_bytes)", "legendFormat": "{{state}}"}
       ],
       "fieldConfig": {"defaults": {"unit": "decbytes", "min": 0}},
       "gridPos": {"h": 7, "w": 8, "x": 16, "y": 17}
