@@ -21,6 +21,36 @@ receivers:
       grpc:
         endpoint: 0.0.0.0:4317
 
+  # V3 PR 10: pull Postgres-server metrics directly via the OTel
+  # postgresqlreceiver. Feeds the existing metrics pipeline → exposed
+  # to Prometheus on :8889 alongside everything else.
+  postgresql:
+    endpoint: postgres:5432
+    transport: tcp
+    username: obs
+    password: obs
+    databases:
+      - obs
+    collection_interval: 15s
+    tls:
+      insecure: true
+
+  # V3 PR 10: host metrics. Inside Docker on macOS this reads the
+  # Linux VM's /proc and /sys (bind-mounted at /hostfs in compose),
+  # not the macOS host. Documented on the panels.
+  # `host_metrics` is the canonical name in 0.151+ ('hostmetrics' is
+  # a deprecated alias). Filesystem scraper omitted — Docker Desktop
+  # bind-mounts confuse it with paths the VM can't read.
+  host_metrics:
+    root_path: /hostfs
+    collection_interval: 15s
+    scrapers:
+      cpu:
+      memory:
+      load:
+      disk:
+      network:
+
 processors:
   # tail_sampling buffers spans grouped by trace_id, waits decision_wait
   # for late spans, then applies the policies. Memory bound is num_traces.
@@ -73,7 +103,7 @@ service:
       processors: [tail_sampling, batch]
       exporters: [otlp_grpc/tempo, debug]
     metrics:
-      receivers: [otlp]
+      receivers: [otlp, postgresql, host_metrics]
       processors: [batch]
       exporters: [prometheus]
   telemetry:

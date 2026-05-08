@@ -275,6 +275,20 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | `OBS‑183` | The Grafana Prometheus datasource **MUST** include `exemplarTraceIdDestinations` mapping the `trace_id` exemplar label to the Tempo datasource. |
 | `OBS‑184` | Histogram-based dashboard panels (HTTP p95, messaging consume p95) **MUST** opt-in to exemplar rendering via `"exemplar": true` on each query. Clicking a dot **MUST** open the matching trace in Tempo. |
 
+### 3.19 V3 — USE metrics + Resources dashboard
+
+| ID | Requirement |
+|----|-------------|
+| `OBS‑190` | The collector **MUST** include the `postgresqlreceiver` (Q27) polling Postgres every 15 s with the `obs` user. The pulled metrics flow through the existing `metrics` pipeline → Prometheus exporter on `:8889`. |
+| `OBS‑191` | The collector **MUST** include the `hostmetricsreceiver` (Q28) with cpu / memory / load / disk / filesystem / network scrapers. `/proc` and `/sys` from the host **MUST** be bind-mounted into the collector at `/hostfs/{proc,sys}`, and the receiver **MUST** be configured with `root_path: /hostfs`. |
+| `OBS‑192` | A new Grafana dashboard `Resources — USE` (uid `obs-use`) **MUST** ship in `deploy/grafana/provisioning/dashboards/use.json` with three rows: RabbitMQ U/S/E, Postgres U/S/E, Host U/S/E (Q30). |
+| `OBS‑193` | The RabbitMQ row **MUST** read from the existing `rabbitmq_prometheus` plugin (no new scrape needed): U = connections + channels; S = total queue depth; E = disk-free + memory headroom. |
+| `OBS‑194` | The Postgres row **MUST** read from the new `postgresqlreceiver` metrics: U = `postgresql_backends`; S = `postgresql_blocks_read_total` rate; E = `postgresql_rollbacks_total` + `postgresql_deadlocks_total` rates. |
+| `OBS‑195` | The Host row **MUST** read from the new `hostmetricsreceiver` metrics: U = `system_cpu_utilization`; S = `system_cpu_load_average_{1m,5m,15m}`; E = `system_memory_usage` by state. Each panel description **MUST** note the macOS-Docker-Desktop caveat that these are the Linux VM's metrics, not the host's. |
+| `OBS‑196` | Both dashboards **MUST** carry a top-bar dashboard link (`links` field) cross-linking to the other (`tags: ["use"]` on RED, `tags: ["red"]` on USE). |
+| `OBS‑197` | The `obs` Postgres user **MUST** retain the privileges granted by V1 migrations (full DB owner). The `postgresqlreceiver` queries `pg_stat_*` views which are accessible to a DB owner without additional grants. |
+| `OBS‑198` | The `metrics` pipeline in `deploy/otel-collector.yaml` **MUST** list `[otlp, postgresql, hostmetrics]` as receivers — the OTel-shipped service-side metrics path coexists with the resource-receiver path on the same exporter. |
+
 ---
 
 ## 4. Inputs / Outputs

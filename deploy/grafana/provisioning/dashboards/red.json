@@ -4,6 +4,15 @@
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
   "id": null,
+  "links": [
+    {
+      "title": "Resources — USE",
+      "type": "dashboards",
+      "tags": ["use"],
+      "asDropdown": false,
+      "targetBlank": false
+    }
+  ],
   "panels": [
     {
       "id": 9,
