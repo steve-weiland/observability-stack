@@ -7,17 +7,19 @@ Grafana dashboard with **RED panels, an SLO error-budget stat, and a
 firing-alerts banner**, and backed by a multi-window multi-burn-rate
 Prometheus alert rule and a runbook.
 
-The portfolio asset is the V1 → V2 diff: V1 was deliberately
-under-instrumented so V2 had concrete pain to point at. Every V1
-chaos test now inverts. The history of that inversion is in the git
-log as 7 PR-shaped commits.
+The portfolio asset is the V1 → V2 → V3 diff: V1 was deliberately
+under-instrumented so V2 had concrete pain to point at; V3 stretches
+the stack toward production-realistic observability (log aggregation,
+exemplars, USE metrics). Every V1 chaos test inverts at V2. V3 layers
+on top without changing the V2 service surface. The history is in
+the git log as **11 PR-shaped commits** (7 V2 + 4 V3).
 
 | | |
 |--|--|
-| **Spec** | [`spec.md`](./spec.md) — RFC-2119 V1 + V2 requirements |
+| **Spec** | [`spec.md`](./spec.md) — RFC-2119 V1 + V2 + V3 requirements |
 | **Runbook** | [`RUNBOOK.md`](./RUNBOOK.md) — burn-rate page + ticket |
-| **Status** | `v2.0.0`. F1–F5 chaos artifacts inverted. SLO defined, alerts wired, dashboard provisioned. |
-| **Stack** | Go 1.25 · RabbitMQ 3.13 · Postgres 16 · OpenTelemetry SDK + Collector 0.151 · Tempo 2.10 · Prometheus 3.11 · Grafana 13.0 · `docker compose` |
+| **Status** | `v3.0.0`. F1–F5 chaos artifacts inverted. SLO defined, alerts wired, dashboards provisioned (RED + USE). Logs aggregated in Loki with trace deep-link. Exemplars wired. Showcase traffic driver. |
+| **Stack** | Go 1.25 · RabbitMQ 3.13 · Postgres 16 · OpenTelemetry SDK + Collector 0.151 · Tempo 2.10 · Prometheus 3.11 · Loki 3.7 · Grafana Alloy v1.16 · Grafana 13.0 · `docker compose` |
 
 ---
 
@@ -71,6 +73,34 @@ log as 7 PR-shaped commits.
   per the SRE workbook (page on `1h × 14.4` AND `5m × 14.4`; ticket
   on `6h × 6` AND `30m × 6`). [`RUNBOOK.md`](./RUNBOOK.md) covers what
   to do when the page fires.
+
+## V3 in 30 seconds
+
+V3 stretches without changing the service surface — same four Go
+binaries, four new dashboard surfaces and one demo aid:
+
+- **Log aggregation** *(PR 8)* — Grafana Alloy discovers Docker
+  containers, parses our `slog` JSON (level + service.name as labels;
+  trace_id/span_id as structured metadata), and ships to a single-binary
+  Loki. Tempo's "Trace to logs" deep-link on a span jumps to the
+  matching Loki query. New Logs panel on the RED dashboard.
+- **Exemplars** *(PR 9)* — OTel-Go records a `trace_id` exemplar on
+  every histogram bucket. Collector's prometheus exporter emits
+  OpenMetrics so they survive the OTLP→Prom conversion. Dots on the
+  HTTP p95 + messaging p95 panels click through to the trace. The
+  tail-sampling baseline was raised 5% → 25% to make fast-bucket
+  click-through reliable; errors and slow traces still always kept.
+- **USE metrics + Resources dashboard** *(PR 10)* — collector adds a
+  `postgresqlreceiver` and `host_metrics` receiver feeding the existing
+  metrics pipeline. New `Resources — USE` dashboard (uid `obs-use`)
+  with three rows of U/S/E for RabbitMQ, Postgres, and the host.
+  Top-bar links cross-jump between RED and USE.
+- **Showcase traffic driver** *(PR 11)* — `make showcase` runs 5 min
+  of steady (3 r/s) + slow (5%) + poison (every 30 s) + burst
+  (50 events at 2 min) traffic. `payload.slow:true` propagates as
+  `X-Latency-MS: 600` from enricher → enrichment-api so slow
+  traces hit the `keep-slow` tail-sampling policy. Per-event INFO
+  logs keep Loki Live tail useful.
 
 ## Run it
 
@@ -160,11 +190,11 @@ Three diagnostic checks → three plausible root causes → mitigation
 | Loki | `:3100` | *(V3 PR 8)* HTTP query API; Grafana datasource hits container DNS |
 | Grafana | `:3030` | container `:3000`; host `3000` was squatted |
 
-## V1 → V2 chaos table
+## V1 → V3 chaos table
 
-The chaos scripts under `chaos/` are the regression suite. **A V2 PR
-was "done" when its row's V2 outcome held AND no prior PR's row
-regressed.**
+The chaos scripts under `chaos/` are the regression suite. Each
+versioned PR was "done" when its row's outcome held AND no prior
+PR's row regressed.
 
 | # | V1 (deliberate bug) | V2 fix | How to verify today |
 |---|---|---|---|
@@ -176,9 +206,14 @@ regressed.**
 | — | (new) Logs not searchable by trace | `log/slog` JSON + `traceContextHandler` injecting `trace_id`/`span_id` (PR 5) | `docker compose logs persister \| jq 'select(.trace_id)'` |
 | — | (new) Trace volume unbounded | `tail_sampling` keeps errors + slow + 25% (PR 6, baseline raised in PR 9) | After a 20-event burst, Tempo holds ~5 traces; error/slow paths always preserved |
 | — | (new) No SLO | 99%/500ms/28d + multi-window multi-burn-rate alerts + RUNBOOK (PR 7) | `slo:intake_budget_burn_pct:28d` recorded; firing-alerts banner reads `ALERTS{alertstate="firing"}` |
+| — | (V3 new) Logs not aggregated | Loki + Alloy + Tempo→Logs deep-link (PR 8) | Click any span in Tempo → "Logs for this span" → Loki query for that trace_id |
+| — | (V3 new) p95 panel not actionable — slow trace ID unknown | OTel exemplars + Prom exemplar storage + Grafana exemplarTraceIdDestinations (PR 9) | Click a dot on the p95 panel → opens the matching trace in Tempo |
+| — | (V3 new) Broker / DB / host health blind | OTel `postgresqlreceiver` + `host_metrics` receiver + Resources USE dashboard (PR 10) | RabbitMQ + Postgres + host U/S/E panels; cross-link from RED |
+| — | (V3 new) Demo flow needs orchestration | `make showcase` script with steady + slow + poison + burst patterns (PR 11) | Every dashboard panel does something within ~2 min; per-event INFO logs make Loki Live useful |
 
-The diff between `git tag v1.0.0` and `git tag v2.0.0` is the
-portfolio artifact.
+The diff between `git tag v1.0.0`, `git tag v2.0.0`, and `git tag v3.0.0`
+is the portfolio artifact — three readable layers, eleven PR-shaped
+commits between them.
 
 ## Project layout
 
@@ -198,18 +233,21 @@ observability-stack/
 │   ├── amqpx/                      AMQP wrapper — Connect/Declare (with DLX args)/Publish (Inject)/Consume (Extract + outcome metrics)
 │   └── pgstore/                    otelsql.Open for "pgx" + InsertEvent
 ├── deploy/
-│   ├── otel-collector.yaml         OTLP→tail_sampling+batch→Tempo; OTLP→batch→Prometheus exporter on :8889
+│   ├── otel-collector.yaml         OTLP+postgresql+host_metrics → tail_sampling+batch → Tempo / Prometheus exporter on :8889
 │   ├── tempo.yaml                  single-binary, local disk
-│   ├── prometheus.yml              scrape collector :8889 + rabbitmq :15692; rule_files
+│   ├── prometheus.yml              scrape collector :8889 + rabbitmq :15692; rule_files; exemplar-storage
 │   ├── prometheus-rules.yml        SLO recording rules + multi-window multi-burn-rate alerts
+│   ├── loki.yaml                   V3: single-binary Loki, fs store, structured-metadata enabled
+│   ├── alloy.alloy                 V3: docker discovery + JSON parse + Loki write
 │   └── grafana/provisioning/
-│       ├── datasources/            Tempo + Prometheus
-│       └── dashboards/             dashboard.yaml + red.json (9 panels)
+│       ├── datasources/            Tempo + Prometheus + Loki (V3)
+│       └── dashboards/             dashboard.yaml + red.json (10 panels) + use.json (V3, 12 panels: 3 rows + 9 timeseries)
 ├── migrations/001_events.sql
 └── chaos/
     ├── seed.sh                     30 events at 1 req/s
     ├── lossy.sh                    F4 — 10 malformed bodies on enriched-events
-    └── poison.sh                   F5 — 1 malformed body on raw-events
+    ├── poison.sh                   F5 — 1 malformed body on raw-events
+    └── showcase.sh                 V3 — 5 min demo run; steady + slow + poison + burst
 ```
 
 ## Why these decisions
@@ -274,20 +312,29 @@ SDK head-sampling rate to the tail-sampling baseline, or use OTel's
 consistent trace-ID-based sampling so the SDK and collector make the
 same decision deterministically.
 
-## What's next (V3 candidates)
+## What's next (V4 candidates)
 
 - **Alertmanager** with at least one notification channel (Slack
-  webhook is one container + 10 lines of config).
-- **Loki + Promtail** for log aggregation; wire Tempo's
-  "Trace to logs" so a trace span deep-links to its log lines.
-- **Exemplars** — bind a metric histogram bucket sample to a trace ID
-  so the p95 panel can deep-link to a representative slow trace.
-- **USE metrics** — Utilisation / Saturation / Errors on the broker,
-  Postgres, and the host. Complements V2's RED.
+  webhook is one container + ~10 lines of config). The Prometheus
+  alert rules from PR 7 are wired; only routing is missing.
+- **DLQ replay tool** — `cmd/dlq-replay/` admin binary that consumes
+  from `*.dlq`, optionally rewrites the body, republishes to the
+  source queue. Couples nicely with a `max-redelivery` limit on the
+  source queues to break poison loops.
+- **Consistent SDK + tail sampling** — match SDK head-sampling to the
+  tail baseline (or use trace-ID-based sampling) so exemplars and
+  Tempo storage stay aligned. Closes the click-through gap PR 9 only
+  partially solved.
 - **TypeScript service** — port one Go service to TS (or add a tiny
   TS frontend) to demonstrate cross-stack trace continuity.
 - **Horizontal scaling** — two `enricher` instances; verify
   consumer-group fairness and the dashboard's per-instance RED.
+- **Exemplars on the metrics-side of consumer paths** — currently
+  exemplars exist on HTTP histograms; messaging consume duration
+  could carry them too.
+- **Production log gating** — the per-event INFO logs (PR 11) are
+  fine for portfolio demo but loud at scale. Gate behind
+  `LOG_EVENTS=true` once volume warrants.
 
 ## Reading
 
