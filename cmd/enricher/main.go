@@ -119,6 +119,11 @@ func main() {
 				slog.Any("error", err))
 			return transientOrTerminal(d)
 		}
+		slog.InfoContext(ctx, "event enriched",
+			slog.String("event_id", ev.EventID),
+			slog.String("tier", enr.Tier),
+			slog.String("region", enr.Region),
+			slog.Bool("slow", pld.Slow))
 		return amqpx.OutcomeAck
 	}
 

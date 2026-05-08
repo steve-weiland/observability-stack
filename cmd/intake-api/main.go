@@ -104,6 +104,9 @@ func main() {
 			writeErr(w, http.StatusBadGateway, "publish failed")
 			return
 		}
+		slog.InfoContext(r.Context(), "event accepted",
+			slog.String("event_id", ev.EventID),
+			slog.String("source", ev.Source))
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(intakeResponse{EventID: ev.EventID})
