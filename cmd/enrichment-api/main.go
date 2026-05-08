@@ -64,9 +64,20 @@ func main() {
 			http.Error(w, `{"error":"missing eventId"}`, http.StatusBadRequest)
 			return
 		}
-		if latencyMS > 0 {
+		// V3 PR 11: per-request latency injection via X-Latency-MS header
+		// (Q31). Showcase script tags ~5% of events to push them past
+		// the 500 ms tail-sampling threshold without rebuilding the
+		// service. Header value parsed permissively; any unparseable
+		// value falls back to the deployment-level LATENCY_MS.
+		effectiveLatency := latencyMS
+		if h := r.Header.Get("X-Latency-MS"); h != "" {
+			if v, err := strconv.Atoi(h); err == nil && v >= 0 {
+				effectiveLatency = v
+			}
+		}
+		if effectiveLatency > 0 {
 			select {
-			case <-time.After(time.Duration(latencyMS) * time.Millisecond):
+			case <-time.After(time.Duration(effectiveLatency) * time.Millisecond):
 			case <-r.Context().Done():
 				return
 			}

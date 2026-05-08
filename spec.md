@@ -2,10 +2,10 @@
 
 | Field   | Value         |
 |---------|---------------|
-| Version | 0.6 (V3 draft) |
+| Version | 0.7 (V3 complete) |
 | Author  | Steve Weiland |
-| Date    | 2026-05-05    |
-| Status  | Draft         |
+| Date    | 2026-05-08    |
+| Status  | Released      |
 
 ---
 
@@ -104,7 +104,7 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | `OBS‑03` | The system **MUST** run a single-node Postgres. |
 | `OBS‑04` | The system **MUST** run an OpenTelemetry collector with an OTLP/gRPC receiver and a Tempo exporter. |
 | `OBS‑05` | The system **MUST** run Grafana with Tempo wired as a datasource for the trace explorer. |
-| `OBS‑06` | All eight processes (4 services + RabbitMQ + Postgres + collector + Tempo + Grafana) **MUST** be brought up by `docker-compose up`. (Grafana counts as one process; Tempo as a separate one.) |
+| `OBS‑06` | The full stack — at v3.0.0, twelve processes: 4 Go services + RabbitMQ + Postgres + OTel collector + Tempo + Prometheus + Grafana + Loki + Alloy — **MUST** be brought up by `docker compose up`. The original V1 surface was eight; V2 added Prometheus; V3 added Loki + Alloy. |
 
 ### 3.2 Topics / Queues
 
@@ -287,7 +287,16 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | `OBS‑195` | The Host row **MUST** read from the new `hostmetricsreceiver` metrics: U = `system_cpu_utilization`; S = `system_cpu_load_average_{1m,5m,15m}`; E = `system_memory_usage` by state. Each panel description **MUST** note the macOS-Docker-Desktop caveat that these are the Linux VM's metrics, not the host's. |
 | `OBS‑196` | Both dashboards **MUST** carry a top-bar dashboard link (`links` field) cross-linking to the other (`tags: ["use"]` on RED, `tags: ["red"]` on USE). |
 | `OBS‑197` | The `obs` Postgres user **MUST** retain the privileges granted by V1 migrations (full DB owner). The `postgresqlreceiver` queries `pg_stat_*` views which are accessible to a DB owner without additional grants. |
-| `OBS‑198` | The `metrics` pipeline in `deploy/otel-collector.yaml` **MUST** list `[otlp, postgresql, hostmetrics]` as receivers — the OTel-shipped service-side metrics path coexists with the resource-receiver path on the same exporter. |
+| `OBS‑198` | The `metrics` pipeline in `deploy/otel-collector.yaml` **MUST** list `[otlp, postgresql, host_metrics]` as receivers — the OTel-shipped service-side metrics path coexists with the resource-receiver path on the same exporter. |
+
+### 3.20 V3 — Showcase traffic driver
+
+| ID | Requirement |
+|----|-------------|
+| `OBS‑200` | `enrichment-api` **MUST** honour an `X-Latency-MS` HTTP header on `/enrich/`, sleeping the requested milliseconds before responding (Q31). The header **MUST** override the deployment-level `LATENCY_MS` env. |
+| `OBS‑201` | `enricher` **MUST** read a `slow: bool` field from the consumed event's payload and forward `X-Latency-MS: 600` to `enrichment-api` when it's true. The flag is the per-event opt-in the showcase script uses. |
+| `OBS‑202` | `chaos/showcase.sh` **MUST** drive a default 5 min run combining: ~3 events/sec steady, ~5% tagged `slow:true`, 1 poison message every 30 s on `raw-events`, 1 burst of 50 events at the 2-min mark. Override `DURATION_S=1800` for a 30-min variant. |
+| `OBS‑203` | The `Makefile` **MUST** expose `make showcase` and `make showcase-long` targets. |
 
 ---
 
@@ -380,25 +389,29 @@ GET  rabbitmq_exporter:9419/metrics                       — V2 added; broker-s
 
 ## 5. Out of Scope
 
-Items that V1 deferred and V2 closes are listed in §3.10–3.16. Items
-still out of scope after V2:
+Items that V1 deferred and V2 closes are listed in §3.10–3.16.
+Items that V2 deferred and V3 closes are in §3.17–3.20. Items still
+out of scope after V3:
 
-- **Exemplars (metric → trace deep links)** — V2 stretch goal, may slip to V3.
-- **USE metrics** (Utilization / Saturation / Errors on resources) — V2 dashboards focus on RED for request paths; USE on the broker + DB belongs to V3.
-- **Loki / log aggregation** — V2 ships structured logs to stdout with trace correlation; pulling them into Loki is V3 if log volume warrants.
-- **Idempotent / transactional publish (RabbitMQ publisher confirms)** — V2 doesn't ship publisher confirms; if duplicate-publish-under-crash becomes a documented chaos artifact post-V2, it becomes a follow-up PR. The duplication question was Build 3's domain.
-- **TypeScript service or frontend** — V2 stretch (port one Go service to TS to demonstrate cross-stack trace continuity); will land if the V2 PRs above complete with time to spare.
+- **Alertmanager + notification channels** — Prometheus alert rules from V2 PR 7 fire and surface in the firing-alerts banner + Prom `/alerts` page; routing (Slack/email/pager) stays a V4 candidate.
+- **DLQ replay tool** — `make peek-dlq-*` and `make purge-dlq-*` targets exist (V3 PR 11); programmatic replay (DLQ → source queue with optional body rewrite) is V4.
+- **Idempotent / transactional publish (RabbitMQ publisher confirms)** — if duplicate-publish-under-crash becomes a documented chaos artifact post-V3, it becomes a follow-up PR. The duplication question was Build 3's domain.
+- **TypeScript service or frontend** — V4 candidate; port one Go service to TS or add a tiny TS frontend to demonstrate cross-stack trace continuity.
 - **Authentication, multi-tenancy** — out of portfolio scope for this build.
-- **Horizontal scaling** — single replica per service. The §3.12 metrics surface would already support multiple consumer instances; running two `enricher`s for the demo is a stretch dashboard exercise but not required.
+- **Horizontal scaling** — single replica per service. V2's metrics surface already supports multiple consumer instances; running two `enricher`s for the demo is a V4 dashboard-exercise candidate.
 - **Multi-cluster / multi-collector / hot-reload of collector config** — single collector instance, restart on config change.
+- **Consistent SDK + tail-sampling alignment** — V3 PR 9 raised the baseline to 25% to keep exemplars usable; matching SDK head-sampling to the tail policy (or trace-ID-based sampling) would close the click-through gap fully. V4.
+- **Production gating of per-event INFO logs** — V3 PR 11 logs per-event for demo visibility; gating behind `LOG_EVENTS=true` is V4 if real volume warrants.
 
 ---
 
-## 6. V1 → V2 Chaos Table
+## 6. V1 → V2 → V3 Chaos Table
 
 V1 failures and V2 fixes side by side. The chaos scripts under `chaos/`
-are the regression suite — a V2 PR is "done" when its row's V2 outcome
-holds AND no prior PR's row regresses.
+are the regression suite — each versioned PR is "done" when its row's
+outcome holds AND no prior PR's row regresses. V3 deliverables are
+listed below the V2 table; they don't invert a V1 chaos artifact, but
+each carries its own observable verification.
 
 | # | V1 outcome | V2 fix mechanism | V2 outcome (assertion to invert) | V2 PR |
 |---|-----------|------------------|----------------------------------|-------|
@@ -417,6 +430,16 @@ study plan calls for:
 | Tail sampling | Collector-side: keep all errors + slow + 25% baseline. (§3.15) | **PR 6** *(baseline raised to 25% in PR 9)* |
 | Runbook | `RUNBOOK.md` for the burn-rate page. (§3.16) | **PR 7** |
 
+V3 layered four more deliverables on top of V2 without changing the
+service surface:
+
+| New deliverable | What it adds | V3 PR | Verification |
+|---|---|-----|---|
+| Loki + Alloy | Log aggregation. Alloy discovers Docker containers, parses our slog JSON (`level` + `service.name` as labels, `trace_id`/`span_id` as structured metadata), ships to Loki. Tempo's `tracesToLogsV2` deep-link on a span. (§3.17) | **PR 8** | Click any span in Tempo → "Logs for this span" → Loki query for the trace_id |
+| Exemplars | OTel-Go records `trace_id` exemplars on histogram buckets; collector emits OpenMetrics; Prometheus stores them; Grafana panels render dots that click-through to Tempo. Tail-sampling baseline raised 5%→25% so fast-bucket dots resolve reliably. (§3.18) | **PR 9** | Click a dot on the HTTP p95 panel → Tempo opens the matching trace |
+| USE metrics | Collector adds `postgresqlreceiver` + `host_metrics` receivers feeding the existing metrics pipeline. New `Resources — USE` dashboard with 3 rows × 3 panels: RabbitMQ / Postgres / host U/S/E. Cross-link from RED. (§3.19) | **PR 10** | `make showcase` → USE dashboard → backends climb, load avg flickers |
+| Showcase | `make showcase` drives 5-min steady + slow + poison + burst traffic. `payload.slow:true` propagates as `X-Latency-MS: 600` from enricher → enrichment-api. Per-event INFO logs make Loki Live tail useful. (§3.20) | **PR 11** | Run `make showcase`; every dashboard panel does something within ~2 min |
+
 ---
 
 ## 7. Resolved Decisions
@@ -426,7 +449,7 @@ study plan calls for:
 | Q1 | Which transport — Kafka, RabbitMQ, NATS, SQS? | **RabbitMQ.** Single docker image, mgmt UI gives queue-depth eyeballing for free, AMQP propagation is mechanically equivalent to Kafka headers. Kafka would reuse Build 3 muscle memory but pulls in KRaft setup; SQS would need LocalStack. The propagation lesson is identical regardless. |
 | Q2 | Heterogeneous transports (Kafka + RabbitMQ) to demonstrate cross-protocol propagation? | **No** in V1 — single transport keeps the chaos scripts tight. May revisit in V3 if the portfolio narrative wants it. |
 | Q3 | Trace backend — Tempo, Jaeger, Honeycomb, Datadog? | **Tempo.** Single docker image, native Grafana datasource, OTLP-in. Jaeger is fine but adds a second UI. Honeycomb/Datadog are SaaS — fine for production work but out of scope for a self-contained `docker-compose up` portfolio. |
-| Q4 | All-Go or include TypeScript in V1? | **All-Go in V1.** TS lands in V2 stretch (port one service or add a tiny dashboard frontend) once the propagation story is proven. |
+| Q4 | All-Go or include TypeScript in V1? | **All-Go in V1.** TS was a V2 stretch candidate that didn't land in V2 or V3; remains a V4 candidate (port one service or add a tiny dashboard frontend). |
 | Q5 | OTel SDK + collector, or SDK direct-to-backend? | **Collector.** The collector is the production-realistic shape (sampling, batching, multi-backend fan-out happen in one process), and V2's tail-sampling lesson lives there. |
 | Q6 | DB driver — `pgx` native or `database/sql` + `pgx/stdlib`? | **`database/sql` + `pgx/stdlib`.** Required for `otelsql` interop in V2 (which is the F3 fix). Pure `pgx` would force `otelpgx` instead — fine but two-tracks; pick one. |
 | Q7 | Where does the "another API" live? | **In-compose `enrichment-api` Go service.** Public APIs introduce flake; a sibling service keeps everything traced. |
@@ -475,3 +498,4 @@ study plan calls for:
 | 0.4     | 2026-05-05 | Steve Weiland | V2 draft. Added §3.10–3.16 (AMQP propagation, otelsql, metrics pipeline, DLQ, structured logs with trace correlation, tail sampling, SLO + burn-rate alert). Inverted §6 chaos table to V1→V2 form with PR mapping. §5 rewritten — V2 closes most V1 deferrals, only exemplars/USE/Loki/TS/scaling/auth remain out of scope. Resolved Q16–Q24. |
 | 0.5     | 2026-05-07 | Steve Weiland | V2 implementation complete. All 7 V2 PRs merged: PR 1 (F1 / AMQP propagation), PR 2 (F3 / otelsql), PR 3 (F4 / metrics + dashboard), PR 4 (F5 / DLQs), PR 5 (structured logs), PR 6 (tail sampling), PR 7 (SLO recording rules + burn-rate alerts + RUNBOOK.md). All chaos artifacts inverted; all `OBS-1xx` requirements satisfied. |
 | 0.6     | 2026-05-07 | Steve Weiland | V3 draft. §1 extended with the V3 PR sequence (PRs 8-11): Loki + Alloy, exemplars, USE metrics, showcase traffic driver. Resolved Q25-Q31. §3.17–3.19 to be added per-PR; spec bumps to "V3 complete" once all four merge. |
+| 0.7     | 2026-05-07 | Steve Weiland | V3 implementation complete. All 4 V3 PRs merged: PR 8 (Loki + Alloy + Tempo→Logs), PR 9 (exemplars + tail-sampling baseline 5% → 25%), PR 10 (USE metrics + Resources dashboard), PR 11 (showcase traffic driver, X-Latency-MS header + payload.slow). §3.17–3.20 added. `OBS‑170` to `OBS‑203` satisfied. |

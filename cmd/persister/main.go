@@ -85,6 +85,9 @@ func main() {
 			// no-op via ON CONFLICT DO NOTHING.
 			return amqpx.OutcomeNackRequeue
 		}
+		slog.InfoContext(ctx, "event persisted",
+			slog.String("event_id", ev.EventID),
+			slog.String("source", ev.Source))
 		return amqpx.OutcomeAck
 	}
 
