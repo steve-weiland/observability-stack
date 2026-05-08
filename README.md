@@ -75,15 +75,24 @@ log as 7 PR-shaped commits.
 ## Run it
 
 ```bash
-make up          # docker compose up -d --build (10 services)
-make seed        # POST 30 events at 1 req/s
-make poison      # F5: route 1 bad message to raw-events.dlq
-make lossy       # F4: 10 nack-drops on enriched-events
-make psql-count  # SELECT count(*) FROM events
-make down        # tear it all down
+make up             # docker compose up -d --build (12 services)
+make seed           # POST 30 events at 1 req/s
+make poison         # F5: route 1 bad message to raw-events.dlq
+make lossy          # F4: 10 nack-drops on enriched-events
+make showcase       # V3: 5 min demo run — every panel does something
+make showcase-long  # V3: 30 min variant
+make psql-count     # SELECT count(*) FROM events
+make down           # tear it all down
 ```
 
-Generate live traffic in a loop while you watch the dashboard:
+`make showcase` is the canonical demo entry point: ~3 events/sec
+baseline + 5% tagged slow (forces tail-sampling keeps + visible p95
+spikes + exemplar dots that resolve) + 1 poison every 30 s (DLQ +
+drops panels move) + 1 burst of 50 events at the 2 min mark (queue
+depth panel). Override `DURATION_S=1800` for a 30 min variant or just
+use `make showcase-long`.
+
+Generate live traffic by hand in a loop while you watch the dashboard:
 
 ```bash
 while true; do

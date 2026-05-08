@@ -2,7 +2,7 @@
 
 | Field   | Value         |
 |---------|---------------|
-| Version | 0.6 (V3 draft) |
+| Version | 0.7 (V3 complete) |
 | Author  | Steve Weiland |
 | Date    | 2026-05-05    |
 | Status  | Draft         |
@@ -287,7 +287,16 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | `OBS‑195` | The Host row **MUST** read from the new `hostmetricsreceiver` metrics: U = `system_cpu_utilization`; S = `system_cpu_load_average_{1m,5m,15m}`; E = `system_memory_usage` by state. Each panel description **MUST** note the macOS-Docker-Desktop caveat that these are the Linux VM's metrics, not the host's. |
 | `OBS‑196` | Both dashboards **MUST** carry a top-bar dashboard link (`links` field) cross-linking to the other (`tags: ["use"]` on RED, `tags: ["red"]` on USE). |
 | `OBS‑197` | The `obs` Postgres user **MUST** retain the privileges granted by V1 migrations (full DB owner). The `postgresqlreceiver` queries `pg_stat_*` views which are accessible to a DB owner without additional grants. |
-| `OBS‑198` | The `metrics` pipeline in `deploy/otel-collector.yaml` **MUST** list `[otlp, postgresql, hostmetrics]` as receivers — the OTel-shipped service-side metrics path coexists with the resource-receiver path on the same exporter. |
+| `OBS‑198` | The `metrics` pipeline in `deploy/otel-collector.yaml` **MUST** list `[otlp, postgresql, host_metrics]` as receivers — the OTel-shipped service-side metrics path coexists with the resource-receiver path on the same exporter. |
+
+### 3.20 V3 — Showcase traffic driver
+
+| ID | Requirement |
+|----|-------------|
+| `OBS‑200` | `enrichment-api` **MUST** honour an `X-Latency-MS` HTTP header on `/enrich/`, sleeping the requested milliseconds before responding (Q31). The header **MUST** override the deployment-level `LATENCY_MS` env. |
+| `OBS‑201` | `enricher` **MUST** read a `slow: bool` field from the consumed event's payload and forward `X-Latency-MS: 600` to `enrichment-api` when it's true. The flag is the per-event opt-in the showcase script uses. |
+| `OBS‑202` | `chaos/showcase.sh` **MUST** drive a default 5 min run combining: ~3 events/sec steady, ~5% tagged `slow:true`, 1 poison message every 30 s on `raw-events`, 1 burst of 50 events at the 2-min mark. Override `DURATION_S=1800` for a 30-min variant. |
+| `OBS‑203` | The `Makefile` **MUST** expose `make showcase` and `make showcase-long` targets. |
 
 ---
 
@@ -475,3 +484,4 @@ study plan calls for:
 | 0.4     | 2026-05-05 | Steve Weiland | V2 draft. Added §3.10–3.16 (AMQP propagation, otelsql, metrics pipeline, DLQ, structured logs with trace correlation, tail sampling, SLO + burn-rate alert). Inverted §6 chaos table to V1→V2 form with PR mapping. §5 rewritten — V2 closes most V1 deferrals, only exemplars/USE/Loki/TS/scaling/auth remain out of scope. Resolved Q16–Q24. |
 | 0.5     | 2026-05-07 | Steve Weiland | V2 implementation complete. All 7 V2 PRs merged: PR 1 (F1 / AMQP propagation), PR 2 (F3 / otelsql), PR 3 (F4 / metrics + dashboard), PR 4 (F5 / DLQs), PR 5 (structured logs), PR 6 (tail sampling), PR 7 (SLO recording rules + burn-rate alerts + RUNBOOK.md). All chaos artifacts inverted; all `OBS-1xx` requirements satisfied. |
 | 0.6     | 2026-05-07 | Steve Weiland | V3 draft. §1 extended with the V3 PR sequence (PRs 8-11): Loki + Alloy, exemplars, USE metrics, showcase traffic driver. Resolved Q25-Q31. §3.17–3.19 to be added per-PR; spec bumps to "V3 complete" once all four merge. |
+| 0.7     | 2026-05-07 | Steve Weiland | V3 implementation complete. All 4 V3 PRs merged: PR 8 (Loki + Alloy + Tempo→Logs), PR 9 (exemplars + tail-sampling baseline 5% → 25%), PR 10 (USE metrics + Resources dashboard), PR 11 (showcase traffic driver, X-Latency-MS header + payload.slow). §3.17–3.20 added. `OBS‑170` to `OBS‑203` satisfied. |

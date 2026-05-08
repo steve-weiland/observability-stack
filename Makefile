@@ -2,7 +2,7 @@
 
 COMPOSE ?= docker compose
 
-.PHONY: help up down logs rebuild seed lossy poison db psql ps
+.PHONY: help up down logs rebuild seed lossy poison showcase showcase-long db psql ps
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  %-12s %s\n", $$1, $$2}'
@@ -30,6 +30,12 @@ lossy: ## F4: drop every 10th enriched message
 
 poison: ## F5: publish a malformed body to raw-events
 	@./chaos/poison.sh
+
+showcase: ## V3: drive 5 min of demo traffic — every panel does something
+	@./chaos/showcase.sh
+
+showcase-long: ## V3: 30 min variant of showcase
+	@DURATION_S=1800 ./chaos/showcase.sh
 
 db: ## psql shell into Postgres
 	$(COMPOSE) exec postgres psql -U obs -d obs

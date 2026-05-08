@@ -90,7 +90,15 @@ func main() {
 			// Bad JSON is terminal — straight to drop (V2 PR 4 routes to DLQ).
 			return amqpx.OutcomeNackDrop
 		}
-		enr, err := callEnrichmentAPI(ctx, httpClient, enrichURL, ev.EventID)
+		// V3 PR 11 / Q31: showcase tags some events as slow via
+		// payload.slow=true. Forward as X-Latency-MS so enrichment-api
+		// sleeps and the resulting trace passes the keep-slow tail-
+		// sampling policy.
+		var pld struct {
+			Slow bool `json:"slow"`
+		}
+		_ = json.Unmarshal(ev.Payload, &pld)
+		enr, err := callEnrichmentAPI(ctx, httpClient, enrichURL, ev.EventID, pld.Slow)
 		if err != nil {
 			slog.ErrorContext(ctx, "enrich call failed",
 				slog.String("event_id", ev.EventID),
@@ -131,10 +139,13 @@ func main() {
 	}
 }
 
-func callEnrichmentAPI(ctx context.Context, c *http.Client, base, eventID string) (*event.Enrichment, error) {
+func callEnrichmentAPI(ctx context.Context, c *http.Client, base, eventID string, slow bool) (*event.Enrichment, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/enrich/%s", base, eventID), nil)
 	if err != nil {
 		return nil, fmt.Errorf("new request: %w", err)
+	}
+	if slow {
+		req.Header.Set("X-Latency-MS", "600")
 	}
 	resp, err := c.Do(req)
 	if err != nil {
