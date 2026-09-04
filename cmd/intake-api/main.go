@@ -21,10 +21,10 @@ import (
 	"github.com/google/uuid"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
-	"github.com/steveweiland/observability-stack/internal/amqpx"
-	"github.com/steveweiland/observability-stack/internal/event"
-	"github.com/steveweiland/observability-stack/internal/logsx"
-	"github.com/steveweiland/observability-stack/internal/otelinit"
+	"github.com/steve-weiland/observability-stack/internal/amqpx"
+	"github.com/steve-weiland/observability-stack/internal/event"
+	"github.com/steve-weiland/observability-stack/internal/logsx"
+	"github.com/steve-weiland/observability-stack/internal/otelinit"
 )
 
 const serviceName = "intake-api"

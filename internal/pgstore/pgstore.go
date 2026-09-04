@@ -21,7 +21,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers "pgx" sql driver
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 
-	"github.com/steveweiland/observability-stack/internal/event"
+	"github.com/steve-weiland/observability-stack/internal/event"
 )
 
 // Open returns a *sql.DB connected to Postgres.

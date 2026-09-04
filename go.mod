@@ -1,4 +1,4 @@
-module github.com/steveweiland/observability-stack
+module github.com/steve-weiland/observability-stack
 
 go 1.25.0
 
