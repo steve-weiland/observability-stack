@@ -2,9 +2,9 @@
 
 | Field   | Value         |
 |---------|---------------|
-| Version | 0.7 (V3 complete) |
+| Version | 0.8 (V3 complete) |
 | Author  | Steve Weiland |
-| Date    | 2026-05-08    |
+| Date    | 2026-09-04    |
 | Status  | Released      |
 
 ---
@@ -212,7 +212,7 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 |----|-------------|
 | `OBS‑120` | Each service **MUST** initialise the OTel Metrics SDK with an OTLP/gRPC exporter pointed at `otel-collector:4317`. (The same collector endpoint as traces, but a different signal type.) |
 | `OBS‑121` | Each HTTP service **MUST** record three RED metrics via `otelhttp` middleware's built-in instruments: `http.server.request.duration` (histogram), and the rate/error counts derivable from it. |
-| `OBS‑122` | Each AMQP consumer **MUST** record `messaging.consume.duration` (histogram with `messaging.destination.name` + `outcome` ∈ `{ack,nack-requeue,nack-drop}` attributes) and `messaging.consume.dropped` (counter incremented on nack-drop or DLQ route). |
+| `OBS‑122` | Each AMQP consumer **MUST** record `messaging.consume.duration` (histogram with `messaging.destination.name` + `outcome` ∈ `{ack,nack_requeue,nack_drop}` attributes — underscores, as emitted) and `messaging.consume.dropped` (counter incremented on nack_drop / DLQ route). |
 | `OBS‑123` | The collector **MUST** be reconfigured with a metrics pipeline: `otlp` receiver → `batch` processor → `prometheus` exporter listening on `:8889` for Prometheus scrape. |
 | `OBS‑124` | A **Prometheus** service **MUST** be added to compose, scraping `otel-collector:8889` every 15s with a 30-day local retention. |
 | `OBS‑125` | Grafana **MUST** be reprovisioned with a Prometheus datasource (UID `prometheus`), and a single dashboard JSON (`deploy/grafana/provisioning/dashboards/red.json`) showing rate / error% / p95 latency per service, plus a panel for `messaging.consume.dropped` by queue. |
@@ -225,7 +225,7 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | `OBS‑130` | The broker **MUST** declare `raw-events.dlq` and `enriched-events.dlq` (durable, no consumer in V2). |
 | `OBS‑131` | Each consumer queue **MUST** be declared with `x-dead-letter-exchange=""` and `x-dead-letter-routing-key=<queue>.dlq` so RabbitMQ routes nack-with-`requeue=false` deliveries to the corresponding DLQ. |
 | `OBS‑132` | Consumer error policy: on terminal failure (parse error, repeated handler error past the redelivery budget) the consumer **MUST** nack with `requeue=false`. RabbitMQ then routes to the DLQ. The handler **MUST NOT** drop the message via any other path. |
-| `OBS‑133` | The Grafana dashboard from `OBS-125` **MUST** include a "DLQ depth" panel reading `rabbitmq_queue_messages{queue=~".*\\.dlq"}` (via the rabbitmq_exporter container in §3.12). |
+| `OBS‑133` | The Grafana dashboard from `OBS-125` **MUST** include a "DLQ depth" panel reading `rabbitmq_queue_messages{queue=~".*\\.dlq"}` (scraped from RabbitMQ's built-in `rabbitmq_prometheus` plugin at `:15692/metrics/per-object` — no exporter container). |
 | `OBS‑134` | F5 chaos artifact **MUST** invert: `chaos/poison.sh` results in exactly one message on `raw-events.dlq`, the dashboard panel reflects it, and no message is silently dropped. |
 
 ### 3.14 V2 — Structured logging with trace correlation
@@ -284,7 +284,7 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | `OBS‑192` | A new Grafana dashboard `Resources — USE` (uid `obs-use`) **MUST** ship in `deploy/grafana/provisioning/dashboards/use.json` with three rows: RabbitMQ U/S/E, Postgres U/S/E, Host U/S/E (Q30). |
 | `OBS‑193` | The RabbitMQ row **MUST** read from the existing `rabbitmq_prometheus` plugin (no new scrape needed): U = connections + channels; S = total queue depth; E = disk-free + memory headroom. |
 | `OBS‑194` | The Postgres row **MUST** read from the new `postgresqlreceiver` metrics: U = `postgresql_backends`; S = `postgresql_blocks_read_total` rate; E = `postgresql_rollbacks_total` + `postgresql_deadlocks_total` rates. |
-| `OBS‑195` | The Host row **MUST** read from the new `hostmetricsreceiver` metrics: U = `system_cpu_utilization`; S = `system_cpu_load_average_{1m,5m,15m}`; E = `system_memory_usage` by state. Each panel description **MUST** note the macOS-Docker-Desktop caveat that these are the Linux VM's metrics, not the host's. |
+| `OBS‑195` | The Host row **MUST** read from the new `hostmetricsreceiver` metrics: U = per-state CPU rate from `system_cpu_time` (the optional `system_cpu_utilization` metric stays off); S = `system_cpu_load_average_{1m,5m,15m}`; E = `system_memory_usage` by state. Each panel description **MUST** note the macOS-Docker-Desktop caveat that these are the Linux VM's metrics, not the host's. |
 | `OBS‑196` | Both dashboards **MUST** carry a top-bar dashboard link (`links` field) cross-linking to the other (`tags: ["use"]` on RED, `tags: ["red"]` on USE). |
 | `OBS‑197` | The `obs` Postgres user **MUST** retain the privileges granted by V1 migrations (full DB owner). The `postgresqlreceiver` queries `pg_stat_*` views which are accessible to a DB owner without additional grants. |
 | `OBS‑198` | The `metrics` pipeline in `deploy/otel-collector.yaml` **MUST** list `[otlp, postgresql, host_metrics]` as receivers — the OTel-shipped service-side metrics path coexists with the resource-receiver path on the same exporter. |
@@ -376,7 +376,7 @@ PORT                              (per HTTP service; intake=8080, enrichment=808
 GET  /metrics                                            — none in V1; V2 still has none on services (metrics ship via OTLP)
 otel-collector :8889                                      — V2 prometheus exporter scrape target
 prometheus     :9090                                      — V2 added; Grafana datasource
-GET  rabbitmq_exporter:9419/metrics                       — V2 added; broker-side metrics for DLQ depth panel
+GET  rabbitmq:15692/metrics/per-object                    — V2 added; built-in rabbitmq_prometheus plugin, powers DLQ/queue-depth panels
 ```
 
 ```sql
@@ -419,7 +419,7 @@ each carries its own observable verification.
 | F2 | `LATENCY_MS=200` on enrichment-api; the slow hop is unfindable from V1 telemetry without grepping logs. | Transitively fixed by F1 + F3 — once cross-service traces exist with per-span durations, the slow hop is a 200ms span in Tempo. (No standalone code.) | Trace view shows `LATENCY_MS=200` as the duration of the enrichment-api server span; service-graph view in Grafana flags it. | (folded into PR 1 + PR 2) |
 | F3 | Persister consumer span has no children; `INSERT` time is invisible. | `otelsql.Open("pgx", url)` instead of `sql.Open`. (§3.11) | Persister consumer span has a child `db.exec` span with `db.system=postgresql`, parameterised `db.statement`, and the actual INSERT duration. | **PR 2** |
 | F4 | `chaos/lossy.sh` drops messages; no metric or panel reports the drop. | OTel metrics SDK on every service → OTLP/gRPC → collector `prometheus` exporter → Prometheus scrape → Grafana RED dashboard + drops panel. (§3.12) | `chaos/lossy.sh` causes a visible spike on the "messaging consume drops" panel within one scrape interval; SLO error-budget panel updates within the same window. | **PR 3** |
-| F5 | `chaos/poison.sh` causes the bad message to vanish silently; no DLQ. | Per-source DLQ via `x-dead-letter-exchange`/`x-dead-letter-routing-key` queue args; consumers nack `requeue=false` for terminal failures. Grafana DLQ-depth panel reads from `rabbitmq_exporter`. (§3.13) | Exactly one message lands on `raw-events.dlq`; "DLQ depth" panel on the dashboard shows the increment. | **PR 4** |
+| F5 | `chaos/poison.sh` causes the bad message to vanish silently; no DLQ. | Per-source DLQ via `x-dead-letter-exchange`/`x-dead-letter-routing-key` queue args; consumers nack `requeue=false` for terminal failures. Grafana DLQ-depth panel reads the broker's built-in `rabbitmq_prometheus` plugin. (§3.13) | Exactly one message lands on `raw-events.dlq`; "DLQ depth" panel on the dashboard shows the increment. | **PR 4** |
 
 V2 also adds three deliverables that aren't V1 inversions but the
 study plan calls for:
@@ -464,17 +464,17 @@ service surface:
 | Q16 | AMQP propagator carrier — implement a small `AmqpHeaderCarrier` ourselves, or pull `otelamqp` (`github.com/Azure/azqueue`-style libs)? | **Implement ourselves**, ~25 lines in `internal/amqpx/propagation.go`. The propagator API (`TextMapCarrier`) is tiny; an external dep buys nothing and obscures the V1→V2 diff. The carrier reads/writes `amqp.Table` (`map[string]any`) — values are `string` per W3C; we coerce on Get. |
 | Q17 | Pure `pgx` instrumentation (`otelpgx`) vs. `database/sql` + `otelsql`? | **`otelsql`.** Locked in V1 Q6 — `database/sql` + `pgx/stdlib` is the V1 driver; V2's diff is the wrapper, not a driver swap. |
 | Q18 | Metrics SDK choice — OTel metrics SDK vs. `prometheus/client_golang` directly? | **OTel metrics SDK** with OTLP/gRPC exporter to the collector; collector exposes Prometheus on `:8889`. Single SDK story across traces+metrics; the collector's `prometheus` exporter does the format conversion. The trade-off: one extra hop and a separate scrape config. Direct `client_golang` would skip the hop but split the SDK story. |
-| Q19 | Prometheus deployment — full Prom server in compose, or just expose scrape endpoint and let user attach external? | **Full Prom server in compose** (`prom/prometheus:v3.7.x`), 30-day retention, Grafana datasource pointed at it. `docker compose up` must produce a working dashboard end-to-end without external dependencies. |
+| Q19 | Prometheus deployment — full Prom server in compose, or just expose scrape endpoint and let user attach external? | **Full Prom server in compose** (`prom/prometheus` v3.x — pinned in docker-compose.yml), 30-day retention, Grafana datasource pointed at it. `docker compose up` must produce a working dashboard end-to-end without external dependencies. |
 | Q20 | SLO target? | **99% of `POST /events` return 2xx in ≤500 ms over a rolling 28-day window.** Picked because (a) a single-objective SLO is enough portfolio surface; (b) 99%/28d is the canonical SRE-workbook example, so the burn-rate math is easy to validate against a known reference; (c) ≤500ms is comfortably above the V1 happy-path budget (~50ms) so the alert isn't dominated by noise. |
 | Q21 | DLQ shape — per-source queues or a single shared DLQ? | **Per-source.** `raw-events.dlq` and `enriched-events.dlq`. Standard pattern; lets the dashboard show drop rate per producer queue. |
 | Q22 | Tail-sampling policy? | **Three-policy stack: keep all errors; keep all traces > 500 ms; keep 25% of everything else.** Matches the SLO target so any SLO-violating request is preserved by definition. *(Baseline started at 5% in V2 PR 6; V3 PR 9 raised it to 25% to make exemplar click-through reliable — see README "Exemplars vs tail sampling".)* |
 | Q23 | Structured logging library? | **`log/slog` (stdlib).** Go 1.21+. JSON handler. Single small wrapper to inject `trace_id`/`span_id` from span context. No external dep. |
 | Q24 | Burn-rate alert shape? | **Multi-window multi-burn-rate** per the SRE workbook §5: page on (1h × 14.4 AND 5m × 14.4); ticket on (6h × 6 AND 30m × 6). Two-window AND filters single-blip noise without hiding sustained slow burns. |
 | Q25 | Log shipper — Promtail or Grafana Alloy? | **Alloy.** Promtail was deprecated in 2024 in favour of Alloy. Alloy is single-binary, has the same docker-discovery story, and uses the OTel-shaped config language. New portfolio code should use the current standard. |
-| Q26 | Loki — single-binary or microservices? | **Single-binary** (`grafana/loki:3.x`) with `boltdb-shipper` index + filesystem chunk store. Matches Tempo's V2 deployment shape. |
+| Q26 | Loki — single-binary or microservices? | **Single-binary** (`grafana/loki:3.x`) with `tsdb` index + filesystem chunk store (`boltdb-shipper` is the deprecated predecessor). Matches Tempo's V2 deployment shape. |
 | Q27 | Postgres metrics — `postgres_exporter` or OTel `postgresqlreceiver`? | **`postgresqlreceiver`** in the existing collector. Keeps everything OTel-native (the original Build 5 choice); one fewer container; receiver feeds the same metrics pipeline that already exports to `:8889`. |
 | Q28 | Host metrics — `node_exporter` or OTel `hostmetricsreceiver`? | **`hostmetricsreceiver`.** Same single-SDK rationale as Q27. Caveat: on macOS Docker Desktop these are the Linux VM's metrics, not the host's. Documented in the dashboard panel description. |
-| Q29 | Exemplar reservoir? | **OTel-Go default per-bucket histogram exemplars** with `AlwaysOnFilter`. Per-bucket samples cover the latency distribution; the dot is the trace-id deep-link target. |
+| Q29 | Exemplar reservoir? | **OTel-Go default per-bucket histogram exemplars** with the `trace_based` filter (`OBS‑180`; set explicitly via `OTEL_METRICS_EXEMPLAR_FILTER`). Per-bucket samples cover the latency distribution; the dot is the trace-id deep-link target. |
 | Q30 | One dashboard or two? | **Two**, cross-linked. RED stays the day-to-day. New `Resources — USE` (uid `obs-use`) opens with one click from RED and vice-versa. RED is already 9 panels — adding 8 USE panels would push the SLO surface below the fold. |
 | Q31 | Showcase — service-side latency header (`X-Latency-MS`) or restart-with-LATENCY_MS=600? | **Header.** Five-line addition to `enrichment-api`, no mid-run rebuilds breaking the trace flow. The header path is portfolio-cleaner — the slow-event mechanism is parameterised per-event rather than per-deployment. |
 
@@ -498,4 +498,5 @@ service surface:
 | 0.4     | 2026-05-05 | Steve Weiland | V2 draft. Added §3.10–3.16 (AMQP propagation, otelsql, metrics pipeline, DLQ, structured logs with trace correlation, tail sampling, SLO + burn-rate alert). Inverted §6 chaos table to V1→V2 form with PR mapping. §5 rewritten — V2 closes most V1 deferrals, only exemplars/USE/Loki/TS/scaling/auth remain out of scope. Resolved Q16–Q24. |
 | 0.5     | 2026-05-07 | Steve Weiland | V2 implementation complete. All 7 V2 PRs merged: PR 1 (F1 / AMQP propagation), PR 2 (F3 / otelsql), PR 3 (F4 / metrics + dashboard), PR 4 (F5 / DLQs), PR 5 (structured logs), PR 6 (tail sampling), PR 7 (SLO recording rules + burn-rate alerts + RUNBOOK.md). All chaos artifacts inverted; all `OBS-1xx` requirements satisfied. |
 | 0.6     | 2026-05-07 | Steve Weiland | V3 draft. §1 extended with the V3 PR sequence (PRs 8-11): Loki + Alloy, exemplars, USE metrics, showcase traffic driver. Resolved Q25-Q31. §3.17–3.19 to be added per-PR; spec bumps to "V3 complete" once all four merge. |
+| 0.8     | 2026-09-04 | Steve Weiland | Accuracy sweep after a full-repo review — the spec now matches what shipped: DLQ metrics come from the built-in `rabbitmq_prometheus` plugin, not a `rabbitmq_exporter` container (`OBS‑133`, §4, §6 F5); `outcome` values use underscores as emitted (`OBS‑122`); host CPU U reads `system_cpu_time` rates (`OBS‑195`); Q19/Q26/Q29 corrected to the shipped Prometheus line, `tsdb` Loki index, and `trace_based` exemplar filter. |
 | 0.7     | 2026-05-07 | Steve Weiland | V3 implementation complete. All 4 V3 PRs merged: PR 8 (Loki + Alloy + Tempo→Logs), PR 9 (exemplars + tail-sampling baseline 5% → 25%), PR 10 (USE metrics + Resources dashboard), PR 11 (showcase traffic driver, X-Latency-MS header + payload.slow). §3.17–3.20 added. `OBS‑170` to `OBS‑203` satisfied. |
