@@ -18,7 +18,7 @@ the git log as **11 PR-shaped commits** (7 V2 + 4 V3).
 |--|--|
 | **Spec** | [`spec.md`](./spec.md) — RFC-2119 V1 + V2 + V3 requirements |
 | **Runbook** | [`RUNBOOK.md`](./RUNBOOK.md) — burn-rate page + ticket |
-| **Status** | `v3.0.0`. F1–F5 chaos artifacts inverted. SLO defined, alerts wired, dashboards provisioned (RED + USE). Logs aggregated in Loki with trace deep-link. Exemplars wired. Showcase traffic driver. |
+| **Status** | `v3.1.0`. F1–F5 chaos artifacts inverted. SLO defined, alerts wired (zero-traffic-safe), dashboards provisioned (RED + USE). Logs aggregated in Loki with trace deep-link. Exemplars wired. Showcase traffic driver. Test gates: `make test` (promtool rules + go test) and `make smoke` (7-check end-to-end). |
 | **Stack** | Go 1.25 · RabbitMQ 3.13 · Postgres 16 · OpenTelemetry SDK + Collector 0.151 · Tempo 2.10 · Prometheus 3.11 · Loki 3.7 · Grafana Alloy v1.16 · Grafana 13.0 · `docker compose` |
 
 ---
@@ -113,6 +113,7 @@ make showcase       # V3: 5 min demo run — every panel does something
 make showcase-long  # V3: 30 min variant
 make psql-count     # SELECT count(*) FROM events
 make test           # the test gate: promtool rules tests + go test
+make smoke          # end-to-end gate: events → Postgres, Tempo, Prometheus, Loki, DLQ
 make stop           # stop the stack, keep volumes (metric history survives)
 make down           # tear it all down, volumes included
 ```
