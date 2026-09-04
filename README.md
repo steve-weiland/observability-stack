@@ -113,7 +113,8 @@ make showcase       # V3: 5 min demo run — every panel does something
 make showcase-long  # V3: 30 min variant
 make psql-count     # SELECT count(*) FROM events
 make test           # the test gate: promtool rules tests + go test
-make down           # tear it all down
+make stop           # stop the stack, keep volumes (metric history survives)
+make down           # tear it all down, volumes included
 ```
 
 `make showcase` is the canonical demo entry point: ~3 events/sec

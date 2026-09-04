@@ -2,7 +2,7 @@
 
 COMPOSE ?= docker compose
 
-.PHONY: help up down logs rebuild seed lossy poison test rules-test showcase showcase-long \
+.PHONY: help up stop down logs rebuild seed lossy poison test rules-test showcase showcase-long \
 	db psql-count ps dlq-counts peek-dlq-raw peek-dlq-enriched \
 	purge-dlq-raw purge-dlq-enriched purge-dlq-all
 
@@ -12,7 +12,10 @@ help:
 up: ## Bring the whole V1 stack up (compose build + up -d)
 	$(COMPOSE) up -d --build
 
-down: ## Tear it all down (containers + volumes)
+stop: ## Stop the stack, KEEP volumes (Prometheus history + Postgres rows)
+	$(COMPOSE) down --remove-orphans
+
+down: ## Tear it all down — containers AND volumes (metric history included)
 	$(COMPOSE) down --volumes --remove-orphans
 
 logs: ## Tail logs from app services only

@@ -35,6 +35,7 @@ services:
       - "6432:5432"
     volumes:
       - ./migrations:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U obs -d obs"]
       interval: 5s
@@ -97,6 +98,10 @@ services:
     volumes:
       - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./deploy/prometheus-rules.yml:/etc/prometheus/rules.yml:ro
+      # Named volume: the 28d SLO window and 30d retention flag are
+      # meaningless if history dies with the container. `make stop`
+      # preserves it; `make down` wipes it.
+      - prom-data:/prometheus
     ports:
       - "9090:9090"
     depends_on:
@@ -193,3 +198,10 @@ services:
         condition: service_healthy
       otel-collector:
         condition: service_started
+
+# Prometheus history (the SLO's 28d window) and Postgres rows survive
+# `make stop`. Tempo blocks and Loki chunks stay ephemeral on purpose:
+# high-volume demo exhaust with their own short retention (24h / 7d).
+volumes:
+  pgdata:
+  prom-data:
