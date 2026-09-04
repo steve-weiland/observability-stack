@@ -2,10 +2,13 @@
 //
 // V2 (PR 1): Publish injects traceparent; Consume extracts it.
 // V2 (PR 3): Consume records duration + dropped metrics; handlers return
-//            Outcome and amqpx Ack/Nacks itself.
+//
+//	Outcome and amqpx Ack/Nacks itself.
+//
 // V2 (PR 4): DeclareTopology declares per-source DLQs and configures the
-//            source queues with x-dead-letter-* args, so a NackDrop is
-//            routed to <queue>.dlq instead of vanishing.
+//
+//	source queues with x-dead-letter-* args, so a NackDrop is
+//	routed to <queue>.dlq instead of vanishing.
 package amqpx
 
 import (
@@ -181,6 +184,13 @@ func Publish(ctx context.Context, ch *amqp.Channel, queue, messageID string, bod
 // child of the producer's span across the wire (OBS-101).
 // V2 / PR 3: handler returns an Outcome; amqpx Ack/Nacks accordingly and
 // records duration + dropped metrics.
+//
+// The returned drain supports graceful shutdown (OBS-80): after the caller
+// cancels the consumer (ch.Cancel), drain blocks until every in-flight
+// handler finishes, or the timeout passes (returns false). Consume owns the
+// in-flight WaitGroup because it spawns the goroutines — a handler doing its
+// own wg.Add races the caller's wg.Wait (Add at counter 0 concurrent with
+// Wait is documented misuse).
 func Consume(
 	parent context.Context,
 	ch *amqp.Channel,
@@ -188,63 +198,95 @@ func Consume(
 	prefetch int,
 	consumerTag string,
 	handler Handler,
-) error {
+) (drain func(timeout time.Duration) bool, err error) {
 	initMetrics()
 	if err := ch.Qos(prefetch, 0, false); err != nil {
-		return fmt.Errorf("qos: %w", err)
+		return nil, fmt.Errorf("qos: %w", err)
 	}
 	deliveries, err := ch.Consume(queue, consumerTag, false /* manual ack */, false, false, false, nil)
 	if err != nil {
-		return fmt.Errorf("consume %s: %w", queue, err)
+		return nil, fmt.Errorf("consume %s: %w", queue, err)
 	}
 	tracer := otel.Tracer("amqpx")
 	propagator := otel.GetTextMapPropagator()
 	queueAttr := attribute.String("messaging.destination.name", queue)
+	return dispatch(deliveries, func(d amqp.Delivery) {
+		start := time.Now()
+		// V2: extract traceparent from headers (nil-safe — Extract
+		// just returns the input ctx unchanged if Headers is nil).
+		parentCtx := propagator.Extract(parent, AmqpHeaderCarrier(d.Headers))
+		ctx, span := tracer.Start(parentCtx, "amqp.consume "+queue,
+			trace.WithSpanKind(trace.SpanKindConsumer),
+			trace.WithAttributes(
+				attribute.String("messaging.system", "rabbitmq"),
+				attribute.String("messaging.source.name", queue),
+				attribute.String("messaging.message.id", d.MessageId),
+				attribute.String("messaging.message.conversation_id", d.MessageId),
+				attribute.String("messaging.operation", "process"),
+			),
+		)
+
+		outcome := handler(ctx, d)
+		switch outcome {
+		case OutcomeAck:
+			_ = d.Ack(false)
+		case OutcomeNackRequeue:
+			_ = d.Nack(false, true)
+			// Mark the span as error so tail-sampling keep-errors
+			// holds onto the trace (even transient failures should
+			// be available for post-mortem).
+			span.SetStatus(codes.Error, "consumer returned nack_requeue")
+		case OutcomeNackDrop:
+			_ = d.Nack(false, false)
+			span.SetStatus(codes.Error, "consumer returned nack_drop")
+		}
+
+		dur := time.Since(start).Seconds()
+		attrs := metric.WithAttributes(queueAttr,
+			attribute.String("outcome", outcome.String()),
+		)
+		consumeDuration.Record(ctx, dur, attrs)
+		if outcome == OutcomeNackDrop {
+			consumeDroppedCt.Add(ctx, 1, metric.WithAttributes(queueAttr))
+		}
+		span.End()
+	}), nil
+}
+
+// dispatch runs one goroutine per delivery (bounded by the channel QoS
+// prefetch — OBS-40/60) and returns a drain that waits for completion.
+// Ordering that makes the drain race-free: every wg.Add happens on the
+// dispatch loop before the goroutine spawns, and drain waits for the loop
+// itself to end (deliveries channel closed by ch.Cancel) before wg.Wait —
+// so no Add can start once Wait is running.
+func dispatch(deliveries <-chan amqp.Delivery, run func(amqp.Delivery)) func(timeout time.Duration) bool {
+	var wg sync.WaitGroup
+	loopDone := make(chan struct{})
 	go func() {
+		defer close(loopDone)
 		for d := range deliveries {
-			// Goroutine-per-message bounded by prefetch (OBS-40/60).
+			wg.Add(1)
 			go func(d amqp.Delivery) {
-				start := time.Now()
-				// V2: extract traceparent from headers (nil-safe — Extract
-				// just returns the input ctx unchanged if Headers is nil).
-				parentCtx := propagator.Extract(parent, AmqpHeaderCarrier(d.Headers))
-				ctx, span := tracer.Start(parentCtx, "amqp.consume "+queue,
-					trace.WithSpanKind(trace.SpanKindConsumer),
-					trace.WithAttributes(
-						attribute.String("messaging.system", "rabbitmq"),
-						attribute.String("messaging.source.name", queue),
-						attribute.String("messaging.message.id", d.MessageId),
-						attribute.String("messaging.message.conversation_id", d.MessageId),
-						attribute.String("messaging.operation", "process"),
-					),
-				)
-
-				outcome := handler(ctx, d)
-				switch outcome {
-				case OutcomeAck:
-					_ = d.Ack(false)
-				case OutcomeNackRequeue:
-					_ = d.Nack(false, true)
-					// Mark the span as error so tail-sampling keep-errors
-					// holds onto the trace (even transient failures should
-					// be available for post-mortem).
-					span.SetStatus(codes.Error, "consumer returned nack_requeue")
-				case OutcomeNackDrop:
-					_ = d.Nack(false, false)
-					span.SetStatus(codes.Error, "consumer returned nack_drop")
-				}
-
-				dur := time.Since(start).Seconds()
-				attrs := metric.WithAttributes(queueAttr,
-					attribute.String("outcome", outcome.String()),
-				)
-				consumeDuration.Record(ctx, dur, attrs)
-				if outcome == OutcomeNackDrop {
-					consumeDroppedCt.Add(ctx, 1, metric.WithAttributes(queueAttr))
-				}
-				span.End()
+				defer wg.Done()
+				run(d)
 			}(d)
 		}
 	}()
-	return nil
+	return func(timeout time.Duration) bool {
+		deadline := time.NewTimer(timeout)
+		defer deadline.Stop()
+		select {
+		case <-loopDone:
+		case <-deadline.C:
+			return false
+		}
+		handlersDone := make(chan struct{})
+		go func() { wg.Wait(); close(handlersDone) }()
+		select {
+		case <-handlersDone:
+			return true
+		case <-deadline.C:
+			return false
+		}
+	}
 }

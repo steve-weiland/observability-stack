@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,8 +16,7 @@ const testDelay = 50 * time.Millisecond
 
 func run(t *testing.T, ctx context.Context, insert func(context.Context, event.Event) error, body string) (amqpx.Outcome, time.Duration) {
 	t.Helper()
-	var wg sync.WaitGroup
-	h := newHandler(&wg, insert, testDelay)
+	h := newHandler(insert, testDelay)
 	start := time.Now()
 	out := h(ctx, amqp.Delivery{Body: []byte(body), MessageId: "m1"})
 	return out, time.Since(start)

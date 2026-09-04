@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
@@ -62,13 +61,12 @@ func main() {
 		log.Fatalf("declare topology: %v", err)
 	}
 
-	var wg sync.WaitGroup
-
-	handler := newHandler(&wg, func(ctx context.Context, ev event.Event) error {
+	handler := newHandler(func(ctx context.Context, ev event.Event) error {
 		return pgstore.InsertEvent(ctx, db, ev)
 	}, requeueDelay)
 
-	if err := amqpx.Consume(rootCtx, ch, amqpx.QueueEnrichedEvents, 10, "persister", handler); err != nil {
+	drain, err := amqpx.Consume(rootCtx, ch, amqpx.QueueEnrichedEvents, 10, "persister", handler)
+	if err != nil {
 		log.Fatalf("consume: %v", err)
 	}
 	slog.Info("consuming", slog.String("queue", amqpx.QueueEnrichedEvents))
@@ -76,11 +74,7 @@ func main() {
 	<-rootCtx.Done()
 	slog.Info("shutdown: cancelling consumer, waiting for in-flight messages")
 	_ = ch.Cancel("persister", false)
-	doneCh := make(chan struct{})
-	go func() { wg.Wait(); close(doneCh) }()
-	select {
-	case <-doneCh:
-	case <-time.After(8 * time.Second):
+	if !drain(8 * time.Second) {
 		slog.Warn("shutdown: in-flight handlers exceeded 8s — exiting anyway")
 	}
 }
@@ -96,11 +90,10 @@ const requeueDelay = 1 * time.Second
 // newHandler builds the consumer handler; insert is injected for tests.
 // Policy: unparseable body → nack_drop (DLQ); insert failure → paced
 // nack_requeue (DB blips are transient, PK conflicts are already no-ops
-// via ON CONFLICT DO NOTHING); success → ack.
-func newHandler(wg *sync.WaitGroup, insert func(context.Context, event.Event) error, delay time.Duration) amqpx.Handler {
+// via ON CONFLICT DO NOTHING); success → ack. In-flight accounting lives
+// in amqpx.Consume's drain, not here.
+func newHandler(insert func(context.Context, event.Event) error, delay time.Duration) amqpx.Handler {
 	return func(parent context.Context, d amqp.Delivery) amqpx.Outcome {
-		wg.Add(1)
-		defer wg.Done()
 		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 		defer cancel()
 

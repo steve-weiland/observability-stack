@@ -21,7 +21,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -66,8 +65,6 @@ func main() {
 		Transport: otelhttp.NewTransport(http.DefaultTransport),
 	}
 
-	var wg sync.WaitGroup
-
 	// transientOrTerminal: requeue once, drop on second failure.
 	transientOrTerminal := func(d amqp.Delivery) amqpx.Outcome {
 		if d.Redelivered {
@@ -77,8 +74,6 @@ func main() {
 	}
 
 	handler := func(parent context.Context, d amqp.Delivery) amqpx.Outcome {
-		wg.Add(1)
-		defer wg.Done()
 		ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 		defer cancel()
 
@@ -127,7 +122,8 @@ func main() {
 		return amqpx.OutcomeAck
 	}
 
-	if err := amqpx.Consume(rootCtx, ch, amqpx.QueueRawEvents, 10, "enricher", handler); err != nil {
+	drain, err := amqpx.Consume(rootCtx, ch, amqpx.QueueRawEvents, 10, "enricher", handler)
+	if err != nil {
 		log.Fatalf("consume: %v", err)
 	}
 	slog.Info("consuming", slog.String("queue", amqpx.QueueRawEvents))
@@ -135,11 +131,7 @@ func main() {
 	<-rootCtx.Done()
 	slog.Info("shutdown: cancelling consumer, waiting for in-flight messages")
 	_ = ch.Cancel("enricher", false)
-	doneCh := make(chan struct{})
-	go func() { wg.Wait(); close(doneCh) }()
-	select {
-	case <-doneCh:
-	case <-time.After(8 * time.Second):
+	if !drain(8 * time.Second) {
 		slog.Warn("shutdown: in-flight handlers exceeded 8s — exiting anyway")
 	}
 }
