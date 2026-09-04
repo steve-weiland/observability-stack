@@ -2,7 +2,7 @@
 
 | Field   | Value         |
 |---------|---------------|
-| Version | 0.8 (V3 complete) |
+| Version | 0.9 (V3 complete) |
 | Author  | Steve Weiland |
 | Date    | 2026-09-04    |
 | Status  | Released      |
@@ -166,7 +166,7 @@ Requirements use [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119) keywords:
 | `OBS‑62` | `persister` **MUST** use `database/sql` with the `pgx` stdlib driver. |
 | `OBS‑63` | `persister` **MUST NOT** wrap the SQL driver with `otelsql` or any equivalent query-span instrumentation — V1 limitation behind §6 F3. |
 | `OBS‑64` | `persister`'s `Consume` is governed by `OBS-44` — consumer span emitted, no `traceparent` extracted. The INSERT below has no child span (`OBS-63`), so the persister's tree is a single root span per delivery. |
-| `OBS‑65` | On insert failure the consumer **MUST** nack with `requeue=true` (idempotency on PK conflict is acceptable: a no-op). |
+| `OBS‑65` | On insert failure the consumer **MUST** nack with `requeue=true` (idempotency on PK conflict is acceptable: a no-op), pacing the requeue with a short context-aware delay — an immediate nack redelivers at full speed across the prefetch window during a DB outage, flooding the telemetry pipeline with its own retries. |
 
 ### 3.8 Telemetry Pipeline
 
@@ -498,5 +498,6 @@ service surface:
 | 0.4     | 2026-05-05 | Steve Weiland | V2 draft. Added §3.10–3.16 (AMQP propagation, otelsql, metrics pipeline, DLQ, structured logs with trace correlation, tail sampling, SLO + burn-rate alert). Inverted §6 chaos table to V1→V2 form with PR mapping. §5 rewritten — V2 closes most V1 deferrals, only exemplars/USE/Loki/TS/scaling/auth remain out of scope. Resolved Q16–Q24. |
 | 0.5     | 2026-05-07 | Steve Weiland | V2 implementation complete. All 7 V2 PRs merged: PR 1 (F1 / AMQP propagation), PR 2 (F3 / otelsql), PR 3 (F4 / metrics + dashboard), PR 4 (F5 / DLQs), PR 5 (structured logs), PR 6 (tail sampling), PR 7 (SLO recording rules + burn-rate alerts + RUNBOOK.md). All chaos artifacts inverted; all `OBS-1xx` requirements satisfied. |
 | 0.6     | 2026-05-07 | Steve Weiland | V3 draft. §1 extended with the V3 PR sequence (PRs 8-11): Loki + Alloy, exemplars, USE metrics, showcase traffic driver. Resolved Q25-Q31. §3.17–3.19 to be added per-PR; spec bumps to "V3 complete" once all four merge. |
+| 0.9     | 2026-09-04 | Steve Weiland | `OBS‑65`: insert-failure requeues are paced (context-aware delay, skipped on shutdown) so a Postgres outage retries ~1/s per prefetch slot instead of hot-spinning. Handler extracted and unit-tested in `cmd/persister`. |
 | 0.8     | 2026-09-04 | Steve Weiland | Accuracy sweep after a full-repo review — the spec now matches what shipped: DLQ metrics come from the built-in `rabbitmq_prometheus` plugin, not a `rabbitmq_exporter` container (`OBS‑133`, §4, §6 F5); `outcome` values use underscores as emitted (`OBS‑122`); host CPU U reads `system_cpu_time` rates (`OBS‑195`); Q19/Q26/Q29 corrected to the shipped Prometheus line, `tsdb` Loki index, and `trace_based` exemplar filter. |
 | 0.7     | 2026-05-07 | Steve Weiland | V3 implementation complete. All 4 V3 PRs merged: PR 8 (Loki + Alloy + Tempo→Logs), PR 9 (exemplars + tail-sampling baseline 5% → 25%), PR 10 (USE metrics + Resources dashboard), PR 11 (showcase traffic driver, X-Latency-MS header + payload.slow). §3.17–3.20 added. `OBS‑170` to `OBS‑203` satisfied. |

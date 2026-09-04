@@ -64,32 +64,9 @@ func main() {
 
 	var wg sync.WaitGroup
 
-	handler := func(parent context.Context, d amqp.Delivery) amqpx.Outcome {
-		wg.Add(1)
-		defer wg.Done()
-		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-		defer cancel()
-
-		var ev event.Event
-		if err := json.Unmarshal(d.Body, &ev); err != nil {
-			slog.ErrorContext(ctx, "parse error",
-				slog.String("message_id", d.MessageId),
-				slog.Any("error", err))
-			return amqpx.OutcomeNackDrop
-		}
-		if err := pgstore.InsertEvent(ctx, db, ev); err != nil {
-			slog.ErrorContext(ctx, "insert failed",
-				slog.String("event_id", ev.EventID),
-				slog.Any("error", err))
-			// DB blips are transient — requeue. PK-conflict is already a
-			// no-op via ON CONFLICT DO NOTHING.
-			return amqpx.OutcomeNackRequeue
-		}
-		slog.InfoContext(ctx, "event persisted",
-			slog.String("event_id", ev.EventID),
-			slog.String("source", ev.Source))
-		return amqpx.OutcomeAck
-	}
+	handler := newHandler(&wg, func(ctx context.Context, ev event.Event) error {
+		return pgstore.InsertEvent(ctx, db, ev)
+	}, requeueDelay)
 
 	if err := amqpx.Consume(rootCtx, ch, amqpx.QueueEnrichedEvents, 10, "persister", handler); err != nil {
 		log.Fatalf("consume: %v", err)
@@ -105,6 +82,49 @@ func main() {
 	case <-doneCh:
 	case <-time.After(8 * time.Second):
 		slog.Warn("shutdown: in-flight handlers exceeded 8s — exiting anyway")
+	}
+}
+
+// requeueDelay paces redeliveries after an insert failure. A bare
+// nack(requeue=true) redelivers immediately: with Postgres down, every
+// in-flight message hot-spins at full speed, each cycle emitting an error
+// span, metrics, and ERROR logs — the outage floods the telemetry pipeline
+// this stack exists to demo. The pause bounds retries to ~1/s per prefetch
+// slot while keeping OBS-65's no-data-loss requeue semantics.
+const requeueDelay = 1 * time.Second
+
+// newHandler builds the consumer handler; insert is injected for tests.
+// Policy: unparseable body → nack_drop (DLQ); insert failure → paced
+// nack_requeue (DB blips are transient, PK conflicts are already no-ops
+// via ON CONFLICT DO NOTHING); success → ack.
+func newHandler(wg *sync.WaitGroup, insert func(context.Context, event.Event) error, delay time.Duration) amqpx.Handler {
+	return func(parent context.Context, d amqp.Delivery) amqpx.Outcome {
+		wg.Add(1)
+		defer wg.Done()
+		ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+		defer cancel()
+
+		var ev event.Event
+		if err := json.Unmarshal(d.Body, &ev); err != nil {
+			slog.ErrorContext(ctx, "parse error",
+				slog.String("message_id", d.MessageId),
+				slog.Any("error", err))
+			return amqpx.OutcomeNackDrop
+		}
+		if err := insert(ctx, ev); err != nil {
+			slog.ErrorContext(ctx, "insert failed",
+				slog.String("event_id", ev.EventID),
+				slog.Any("error", err))
+			select {
+			case <-time.After(delay):
+			case <-ctx.Done(): // shutdown or timeout: requeue without the pause
+			}
+			return amqpx.OutcomeNackRequeue
+		}
+		slog.InfoContext(ctx, "event persisted",
+			slog.String("event_id", ev.EventID),
+			slog.String("source", ev.Source))
+		return amqpx.OutcomeAck
 	}
 }
 
