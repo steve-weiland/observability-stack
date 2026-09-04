@@ -12,6 +12,12 @@
 #   Grafana UI      :3030
 #   Loki HTTP       :3100    (V3 PR 8)
 #   Alloy           internal-only (V3 PR 8)
+# Project name pinned: Alloy's log discovery keeps only containers whose
+# compose-project label matches "observability-stack" (deploy/alloy.alloy).
+# Without the pin the label defaults to the checkout directory's name —
+# clone into any other dir and log collection silently goes empty.
+name: observability-stack
+
 services:
   rabbitmq:
     image: rabbitmq:3.13-management
