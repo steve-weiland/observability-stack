@@ -112,6 +112,7 @@ make lossy          # F4: 10 nack-drops on enriched-events
 make showcase       # V3: 5 min demo run — every panel does something
 make showcase-long  # V3: 30 min variant
 make psql-count     # SELECT count(*) FROM events
+make test           # the test gate: promtool rules tests + go test
 make down           # tear it all down
 ```
 

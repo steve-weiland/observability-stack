@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -25,6 +26,15 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
+// grpcTarget normalizes OTEL_EXPORTER_OTLP_ENDPOINT for grpc.NewClient.
+// The standard OTel env carries a URL (scheme included); gRPC wants a bare
+// host:port target — a scheme-bearing value fails to dial. This stack runs
+// no TLS anywhere, so the scheme is dropped rather than interpreted.
+func grpcTarget(endpoint string) string {
+	endpoint = strings.TrimPrefix(endpoint, "https://")
+	return strings.TrimPrefix(endpoint, "http://")
+}
+
 // Init wires the global TracerProvider and MeterProvider for the calling
 // service. Returns a single shutdown that flushes both (OBS-80).
 func Init(ctx context.Context, serviceName, version string) (func(context.Context) error, error) {
@@ -33,7 +43,7 @@ func Init(ctx context.Context, serviceName, version string) (func(context.Contex
 		endpoint = "otel-collector:4317"
 	}
 
-	conn, err := grpc.NewClient(endpoint,
+	conn, err := grpc.NewClient(grpcTarget(endpoint),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
 	if err != nil {

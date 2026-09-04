@@ -2,7 +2,7 @@
 
 COMPOSE ?= docker compose
 
-.PHONY: help up down logs rebuild seed lossy poison rules-test showcase showcase-long \
+.PHONY: help up down logs rebuild seed lossy poison test rules-test showcase showcase-long \
 	db psql-count ps dlq-counts peek-dlq-raw peek-dlq-enriched \
 	purge-dlq-raw purge-dlq-enriched purge-dlq-all
 
@@ -32,6 +32,9 @@ lossy: ## F4: drop every 10th enriched message
 
 poison: ## F5: publish a malformed body to raw-events
 	@./chaos/poison.sh
+
+test: rules-test ## Full test gate: promtool rules tests + go test
+	go test ./...
 
 rules-test: ## promtool unit tests for the SLO recording + alert rules
 	@docker run --rm -v $(PWD)/deploy:/deploy:ro --entrypoint /bin/promtool \
