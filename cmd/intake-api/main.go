@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -68,7 +67,7 @@ func main() {
 	})
 	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
 		var req intakeRequest
@@ -159,5 +158,5 @@ func validSource(s string) bool {
 			return false
 		}
 	}
-	return !strings.Contains(s, " ")
+	return true
 }

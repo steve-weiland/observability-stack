@@ -56,12 +56,12 @@ func main() {
 	})
 	mux.HandleFunc("/enrich/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
-			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
 		eventID := strings.TrimPrefix(r.URL.Path, "/enrich/")
 		if eventID == "" || strings.Contains(eventID, "/") {
-			http.Error(w, `{"error":"missing eventId"}`, http.StatusBadRequest)
+			writeErr(w, http.StatusBadRequest, "missing eventId")
 			return
 		}
 		// V3 PR 11: per-request latency injection via X-Latency-MS header
@@ -118,6 +118,12 @@ func envOr(k, def string) string {
 		return v
 	}
 	return def
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
 }
 
 // Deterministic eventId → index. Same eventId → same tier/region.
