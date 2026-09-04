@@ -3,7 +3,8 @@
 #
 # Publishes 10 malformed bodies directly to enriched-events. The persister
 # fails to JSON-decode each one and returns OutcomeNackDrop. amqpx then:
-#   - nacks with requeue=false (the broker will route to DLQ once §3.13 lands)
+#   - nacks with requeue=false; the queue's x-dead-letter-* args (V2 PR 4)
+#     route each message to enriched-events.dlq
 #   - increments messaging_consume_dropped_total{messaging_destination_name="enriched-events"}
 #
 # The dashboard's "Messaging consume drops/sec" panel reflects the spike
@@ -32,3 +33,6 @@ echo "  → 'Messaging consume drops/sec by queue' should spike on enriched-even
 echo
 echo "Or query Prometheus directly:"
 echo "  curl 'http://localhost:9090/api/v1/query?query=messaging_consume_dropped_total'"
+echo
+echo "The 10 messages land on enriched-events.dlq — 'make dlq-counts' to see,"
+echo "'make purge-dlq-enriched' to clean up before the next run."

@@ -27,7 +27,7 @@ rebuild: ## Rebuild + restart only the four Go services
 seed: ## POST 30 events at 1 req/s (Q15)
 	@./chaos/seed.sh
 
-lossy: ## F4: drop every 10th enriched message
+lossy: ## F4: publish 10 malformed bodies to enriched-events (nack-drops)
 	@./chaos/lossy.sh
 
 poison: ## F5: publish a malformed body to raw-events
